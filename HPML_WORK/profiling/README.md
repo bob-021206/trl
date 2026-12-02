@@ -100,6 +100,8 @@ Skip that integration if it is already present. The runner rejects a variant tha
 
 [Natural long-chain experiments](docs/tech2-natural-efficiency.md) compare completed tool chains per training minute across two seeds each at K=4 and K=8. The report includes the shared-adapter setup and reproduction commands.
 
+[Matched A/B/C and KV cache pressure](docs/tech2-abc-cache-pressure.md) measures both techniques in a shared workload and repeats a fixed-work replay at different allocated KV capacities.
+
 Generate the W1 cell in the data environment and check it before training.
 
 ```bash
