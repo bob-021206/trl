@@ -128,6 +128,34 @@ To run the same comparison with Qwen3-4B, use `MODEL=Qwen/Qwen3-4B`, `REVISION=1
 
 `generation-turns.csv` reports prompt tokens, cache hits and engine wall time for each measured call. Raw engine events also record the per-request counts. Use singleton follow-up calls as evidence of reuse across separate generation calls. The other cache rates can include reuse between requests in the same call. `uncached_prompt_tokens` is the prompt-token total less cache hits. Engine wall time includes prefill and decode.
 
+### Fixed W1 replay
+
+[Controlled 0.6B results](docs/tech2-fixed-replay.md) cover singleton generation, a live weight update, and full-step latency.
+
+Use fixed prompts and a fixed decode budget to measure latency independently of which tool calls the model chooses. The singleton replay alternates the order of the two conditions on the same engine. It clears the cache between turns in the cold condition and retains it in the reuse condition. Reset calls are outside the timing window.
+
+```bash
+CELL=HPML_WORK/data_prepare/out/w1/K2_L256_P256
+RUNS=HPML_WORK/profiling/runs/tech2-fixed-example
+python -m HPML_WORK.profiling.prefix_replay \
+  --model "$MODEL" --revision "$REVISION" --gpu-memory-utilization "$MEMORY_FRACTION" \
+  --adapter HPML_WORK/profiling/runs/tech2-0.6b/awake_cache/final_model \
+  --cell "$CELL" --pairs 24 --warmup 4 --generated-tokens 16 \
+  --output "$RUNS/generation"
+
+for variant in awake awake_cache; do
+  python -m HPML_WORK.profiling.run \
+    --model "$MODEL" --revision "$REVISION" --vllm-gpu-memory-utilization "$MEMORY_FRACTION" \
+    --cell "$CELL" --variant "$variant" --max-steps 24 --warmup-steps 4 \
+    --train-samples 64 --eval-samples 0 --replay-generated-tokens 16 \
+    --output "$RUNS/step-$variant"
+done
+```
+
+The singleton command primes the prefix under the initial policy, loads the trained adapter, and calls the real TRL weight sync while the engine stays awake. It checks for zero old hits and compares the updated token IDs and log probabilities with an explicitly cleared cache on that same engine. Use a trained adapter for the selected checkpoint.
+
+The full-step replay executes fixed vLLM calls and then scores teacher-forced W1 transcripts with real GRPO forward, backward, and optimizer work. A constant reward keeps the policy fixed and importance-sampling correction is disabled for these transcripts. The resulting `gpu_replay` summaries measure the matched workload with no held-out evaluation.
+
 ### Benchmark: latency, throughput, memory and quality
 
 ```bash

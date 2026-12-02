@@ -23,6 +23,8 @@ All 29 singleton follow-up calls in the cache-on run reported hits. In every cas
 
 The cache-on run generated 18.4% more tokens and had a 5.6% longer median optimizer step. Only one pair of aligned steps matched request, prompt-token, and generated-token counts on every turn. This pilot demonstrates cross-turn reuse. Estimating the latency benefit requires matched generation work and repeated runs. Both models followed the held-out tool chains, while answer accuracy remained at zero in this split.
 
+The [fixed replay follow-up](tech2-fixed-replay.md) measured controlled generation and full-step latency and checked a live policy update against a cold cache.
+
 ## Reproduction
 
 - Source revision `830c0b6979eae9726f87bef37b4f15d514204e6d`, branch `feat/mingjng`
