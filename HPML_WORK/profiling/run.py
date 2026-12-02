@@ -327,11 +327,16 @@ def run_experiment(config, output):
                 ),
                 callbacks=[callback],
             )
-        actual_cache = trainer.vllm_generation.llm.llm_engine.vllm_config.cache_config.enable_prefix_caching
+        cache_config = trainer.vllm_generation.llm.llm_engine.vllm_config.cache_config
+        actual_cache = cache_config.enable_prefix_caching
         if actual_cache != VARIANTS[config["variant"]]:
             raise RuntimeError("Resolved prefix cache setting differs from the requested variant")
         manifest.update(
             resolved_prefix_caching=actual_cache,
+            resolved_kv_cache={
+                "gpu_blocks": cache_config.num_gpu_blocks,
+                "block_size_tokens": cache_config.block_size,
+            },
             resolved_grpo_config=json.loads(json.dumps(trainer.args.to_dict(), default=str)),
             tokenizer={
                 "name_or_path": trainer._tokenizer.name_or_path,
