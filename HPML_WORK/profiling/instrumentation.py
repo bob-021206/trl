@@ -71,13 +71,19 @@ def instrument(trainer, recorder):
         def generation_output(result):
             return {"generated_tokens": sum(map(len, result[1]))}
 
+        def engine_output(outputs):
+            return {
+                "prompt_tokens_by_request": [len(output.prompt_token_ids) for output in outputs],
+                "cached_tokens_by_request": [output.num_cached_tokens for output in outputs],
+            }
+
         generation = trainer.vllm_generation
         hook(generation, "generate", "generation_turn", generation_input, generation_output)
         hook(generation, "sync_weights", "sync_weights")
-        hook(generation.llm, "generate", "engine_generate")
+        hook(generation.llm, "generate", "engine_generate", after=engine_output)
         hook(generation.llm, "sleep", "engine_sleep", lambda a, k: {"level": k.get("level", a[0] if a else None)})
         hook(generation.llm, "wake_up", "engine_wake", lambda a, k: {"tags": k.get("tags")})
-        hook(generation.llm, "reset_prefix_cache", "cache_reset")
+        hook(generation.llm, "reset_prefix_cache", "cache_reset", after=lambda result: {"succeeded": result})
         yield
     finally:
         for obj, attr, original, had_instance_attr in reversed(restored):

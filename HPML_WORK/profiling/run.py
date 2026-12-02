@@ -185,7 +185,7 @@ def run_experiment(config, output):
         torch_profile=config["mode"] == "profile",
         nvtx=config["mode"] == "nsight",
         cache_metrics={
-            "source": None,
+            "source": "vLLM RequestOutput.num_cached_tokens",
             "prefill_tokens": None,
             "hit_tokens": None,
             "query_tokens": None,

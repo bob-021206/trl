@@ -92,6 +92,40 @@ git cherry-pick 4b9eb201e2a9efa5e9749311d6aa8ec29d85b6cf
 
 Skip that integration if it is already present. The runner rejects a variant that does not match the source lifecycle. The supplied A runs use baseline source; B uses the same awake patch in all three modes. Each run's `manifest.json` records its exact commit.
 
+### Tech 2 long-run pair
+
+Generate the W1 cell in the data environment and check it before training.
+
+```bash
+.venv-hpml/bin/python HPML_WORK/data_prepare/w1_generate.py --K 2 --L-obs 256 --P 256 --num-samples 512 --seed 0
+.venv-hpml/bin/python HPML_WORK/data_prepare/w1_check.py HPML_WORK/data_prepare/out/w1/K2_L256_P256
+```
+
+Run B and C serially on the same GPU, using the same seed, model revision, memory budget and workload. This 0.6B experiment adds chain-following reward to encourage actual tool turns.
+
+```bash
+MODEL=Qwen/Qwen3-0.6B
+REVISION=c1899de289a04d12100db370d81485cdf75e47ca
+MEMORY_FRACTION=0.30
+RUNS=HPML_WORK/profiling/runs/tech2-0.6b
+mkdir -p "$RUNS"
+
+for variant in awake awake_cache; do
+  python -u -m HPML_WORK.profiling.run \
+    --config HPML_WORK/profiling/configs/smoke.json \
+    --model "$MODEL" --revision "$REVISION" \
+    --cell HPML_WORK/data_prepare/out/w1/K2_L256_P256 \
+    --variant "$variant" --seed 0 --max-steps 96 --warmup-steps 5 \
+    --followed-weight 1.0 --learning-rate 3e-5 --eval-samples 32 \
+    --vllm-gpu-memory-utilization "$MEMORY_FRACTION" --save-adapter \
+    --output "$RUNS/$variant"
+done
+```
+
+To run the same comparison with Qwen3-4B, use `MODEL=Qwen/Qwen3-4B`, `REVISION=1cfa9a7208912126459214e8b04321603b3df60c`, and a new `RUNS` directory. The team used `MEMORY_FRACTION=0.45` on a 48 GiB A6000 for the 4B smoke cell. Check the memory budget on the target workload before running both long jobs.
+
+`generation-turns.csv` reports prompt tokens, cache hits and engine wall time for each measured call. Raw engine events also record the per-request counts. Use singleton follow-up calls as evidence of reuse across separate generation calls. The other cache rates can include reuse between requests in the same call. `uncached_prompt_tokens` is the prompt-token total less cache hits. Engine wall time includes prefill and decode.
+
 ### Benchmark: latency, throughput, memory and quality
 
 ```bash
