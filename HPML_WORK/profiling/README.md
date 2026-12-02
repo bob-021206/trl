@@ -98,6 +98,8 @@ Skip that integration if it is already present. The runner rejects a variant tha
 
 [Follow-up experiments](docs/tech2-0.6b-followup.md) cover fixed replays at K=2/4/8, three natural-rollout seeds, and resolved KV capacity at K=8.
 
+[Natural long-chain experiments](docs/tech2-natural-efficiency.md) compare completed tool chains per training minute across two seeds each at K=4 and K=8. The report includes the shared-adapter setup and reproduction commands.
+
 Generate the W1 cell in the data environment and check it before training.
 
 ```bash
