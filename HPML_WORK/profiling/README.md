@@ -94,6 +94,8 @@ Skip that integration if it is already present. The runner rejects a variant tha
 
 ### Tech 2 long-run pair
 
+[Qwen3-0.6B pilot results](docs/tech2-qwen3-0.6b.md) include cache reuse, step timing, and held-out quality.
+
 Generate the W1 cell in the data environment and check it before training.
 
 ```bash
