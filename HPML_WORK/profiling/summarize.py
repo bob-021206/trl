@@ -88,6 +88,8 @@ def reduce_events(events, warmup_steps, variant=None):
     total_tokens = sum(e["fields"]["generated_tokens"] for e in by_name["generation_turn"])
     trajectories = sum(e["fields"]["trajectories"] for e in by_name["rollout"])
     quality = [e["fields"] for e in by_name["quality_sample"]]
+    full_chains = sum(q["fully_followed"] for q in quality)
+    tool_errors = sum(q.get("tool_errors", 0) for q in quality)
     turn_rows = []
     for event in by_name["engine_generate"]:
         prompts = event["fields"].get("prompt_tokens_by_request", [])
@@ -139,6 +141,11 @@ def reduce_events(events, warmup_steps, variant=None):
         "trajectories": trajectories,
         "generated_tokens_per_s": total_tokens / (total_ms / 1000),
         "trajectories_per_s": trajectories / (total_ms / 1000),
+        "completed_tool_chains": full_chains if quality else None,
+        "completed_tool_chains_per_min": full_chains / (total_ms / 60000) if quality else None,
+        "successful_tool_calls_per_s": (sum(q["tool_calls"] for q in quality) - tool_errors) / (total_ms / 1000)
+        if quality
+        else None,
         "sync_calls": len(by_name["sync_weights"]),
         "syncs_per_rollout": len(by_name["sync_weights"]) / len(rollout_rows) if rollout_rows else None,
         "generation_calls": len(by_name["generation_turn"]),
@@ -146,7 +153,7 @@ def reduce_events(events, warmup_steps, variant=None):
         "fully_followed_rate": statistics.mean(q["fully_followed"] for q in quality) if quality else None,
         "actual_tool_calls_mean": statistics.mean(q["tool_calls"] for q in quality) if quality else None,
         "actual_tool_calls_p95": percentile([q["tool_calls"] for q in quality], 0.95),
-        "tool_errors": sum(q.get("tool_errors", 0) for q in quality),
+        "tool_errors": tool_errors,
         "quality_samples": len(quality),
         "torch_peak_allocated_bytes": max(
             (e["fields"].get("torch_peak_allocated_bytes", 0) for e in steps), default=None
@@ -242,6 +249,7 @@ def summarize_run(path):
         "nvtx": manifest["nvtx"],
         "harness": manifest.get("harness_hashes"),
         "split": manifest.get("split_sha256"),
+        "initial_adapter_sha256": manifest.get("initial_adapter_sha256"),
         "budgets": manifest["data_meta"].get("grpo_config"),
     }
     summary.update(

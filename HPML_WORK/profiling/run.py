@@ -41,6 +41,7 @@ DEFAULTS = dict(
     followed_weight=0.0,
     temperature=1.0,
     save_adapter=False,
+    initial_adapter=None,
     replay_generated_tokens=0,
 )
 
@@ -121,6 +122,8 @@ def validate_config(config):
         raise ValueError("Expected a generated W1/W2/W3 cell directory")
     if config["replay_generated_tokens"] and (Path(config["cell"]).parent.name != "w1" or config["eval_samples"]):
         raise ValueError("Fixed replay takes a W1 cell and requires --eval-samples 0")
+    if config["initial_adapter"] and not config["lora_r"]:
+        raise ValueError("Loading an initial adapter requires a positive LoRA rank")
     if config["mode"] == "profile":
         required = sum(config[k] for k in ("warmup_steps", "profile_wait", "profile_warmup", "profile_active"))
         if config["max_steps"] < required:
@@ -135,7 +138,7 @@ def parse_args(argv=None):
     parser.add_argument("--output", type=Path)
     parser.add_argument("--dry-run", action="store_true", help="Validate config without importing GPU dependencies")
     parser.add_argument("--plots", action="store_true", help="Generate per-run figures and HTML demo report")
-    for name in ("cell", "model", "revision", "nvml-uuid"):
+    for name in ("cell", "model", "revision", "nvml-uuid", "initial-adapter"):
         parser.add_argument(f"--{name}")
     parser.add_argument("--variant", choices=VARIANTS)
     parser.add_argument("--mode", choices=("benchmark", "profile", "nsight"))
@@ -260,6 +263,20 @@ def run_experiment(config, output):
         )
         write_json(output / "split.json", split)
         set_seed(config["seed"])
+        adapter_weights = None
+        if config["initial_adapter"]:
+            from peft import PeftConfig
+            from peft.utils.save_and_load import load_peft_weights
+
+            adapter = ROOT / config["initial_adapter"]
+            adapter_config = PeftConfig.from_pretrained(adapter)
+            expected = (config["model"], config["lora_r"], 2 * config["lora_r"])
+            if (adapter_config.base_model_name_or_path, adapter_config.r, adapter_config.lora_alpha) != expected:
+                raise ValueError("The initial adapter must match the model, LoRA rank and LoRA alpha")
+            manifest["initial_adapter_sha256"] = hashlib.sha256(
+                (adapter / "adapter_model.safetensors").read_bytes()
+            ).hexdigest()
+            adapter_weights = load_peft_weights(adapter, device="cpu")
         profiler_ref = [None]
         callback = measurement_callback(torch, TrainerCallback, recorder, config, profiler_ref, allocator_samples)
         original_llm = backend.LLM
@@ -327,6 +344,13 @@ def run_experiment(config, output):
                 ),
                 callbacks=[callback],
             )
+        if adapter_weights is not None:
+            from peft import set_peft_model_state_dict
+
+            loaded = set_peft_model_state_dict(trainer.model, adapter_weights)
+            if loaded.unexpected_keys or any(".lora_" in key for key in loaded.missing_keys):
+                raise RuntimeError(f"The initial LoRA adapter did not load cleanly: {loaded}")
+            del adapter_weights
         cache_config = trainer.vllm_generation.llm.llm_engine.vllm_config.cache_config
         actual_cache = cache_config.enable_prefix_caching
         if actual_cache != VARIANTS[config["variant"]]:
