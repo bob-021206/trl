@@ -10,11 +10,12 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
 from .capture import make_ranges, measurement_callback, memory_history, profiler_context
-from .instrumentation import instrument, validate_lifecycle
+from .instrumentation import count_cache_pressure, instrument, validate_lifecycle
 from .memory import MemorySampler, write_csv
 from .recorder import Recorder, write_json
 from .workloads import load_workload
@@ -43,6 +44,7 @@ DEFAULTS = dict(
     save_adapter=False,
     initial_adapter=None,
     replay_generated_tokens=0,
+    vllm_kv_cache_blocks=None,
 )
 
 
@@ -116,6 +118,9 @@ def validate_config(config):
         raise ValueError("Pin the model revision, including for a local snapshot")
     if not 0 < config["vllm_gpu_memory_utilization"] < 1:
         raise ValueError("Invalid vLLM memory fraction")
+    blocks = config["vllm_kv_cache_blocks"]
+    if blocks is not None and (type(blocks) is not int or blocks < 1):
+        raise ValueError("The vLLM KV cache block override must be a positive integer")
     if config["temperature"] <= 0:
         raise ValueError("Training temperature must be positive")
     if Path(config["cell"]).parent.name not in ("w1", "w2", "w3"):
@@ -161,6 +166,7 @@ def parse_args(argv=None):
         "per-device-train-batch-size",
         "gradient-accumulation-steps",
         "replay-generated-tokens",
+        "vllm-kv-cache-blocks",
     ):
         parser.add_argument(f"--{name}", type=int)
     for name in ("learning-rate", "vllm-gpu-memory-utilization", "followed-weight", "temperature"):
@@ -278,7 +284,20 @@ def run_experiment(config, output):
             ).hexdigest()
             adapter_weights = load_peft_weights(adapter, device="cpu")
         profiler_ref = [None]
-        callback = measurement_callback(torch, TrainerCallback, recorder, config, profiler_ref, allocator_samples)
+        blocks = config["vllm_kv_cache_blocks"]
+
+        def cache_snapshot():
+            return pressure_counts.copy()
+
+        callback = measurement_callback(
+            torch,
+            TrainerCallback,
+            recorder,
+            config,
+            profiler_ref,
+            allocator_samples,
+            cache_snapshot=cache_snapshot if blocks is not None else None,
+        )
         original_llm = backend.LLM
 
         def configured_llm(*llm_args, **llm_kwargs):
@@ -289,6 +308,8 @@ def run_experiment(config, output):
                 revision=config["revision"],
                 tokenizer_revision=config["revision"],
             )
+            if blocks is not None:
+                llm_kwargs["num_gpu_blocks_override"] = blocks
             return original_llm(*llm_args, **llm_kwargs)
 
         with patch.object(backend, "LLM", configured_llm):
@@ -355,6 +376,8 @@ def run_experiment(config, output):
         actual_cache = cache_config.enable_prefix_caching
         if actual_cache != VARIANTS[config["variant"]]:
             raise RuntimeError("Resolved prefix cache setting differs from the requested variant")
+        if blocks is not None and cache_config.num_gpu_blocks != blocks:
+            raise RuntimeError("Resolved KV capacity differs from the requested block override")
         manifest.update(
             resolved_prefix_caching=actual_cache,
             resolved_kv_cache={
@@ -372,13 +395,20 @@ def run_experiment(config, output):
         sampler = MemorySampler(torch, recorder, config["memory_sampling_ms"], config["nvml_uuid"])
         recorder.phase = "train"
         sampler.start()
-        with instrument(trainer, recorder):
+        pressure_context = count_cache_pressure(trainer.vllm_generation.llm) if blocks is not None else nullcontext()
+        with pressure_context as pressure_counts, instrument(trainer, recorder):
             with memory_history(torch, config, output), profiler_context(torch, config, output) as prof:
                 profiler_ref[0] = prof
                 with recorder.span("train_loop"):
                     trainer.train()
                     torch.cuda.synchronize()
             profiler_ref[0] = None
+            if blocks is not None:
+                before, after = callback.cache_stats_before, cache_snapshot()
+                counts = {key: after[key] - before[key] for key in after}
+                manifest["cache_metrics"].update(counts)
+                manifest["cache_metrics"]["pressure_source"] = "vLLM V1 block pool and scheduler; excludes cache resets"
+                write_json(output / "vllm-cache-stats.json", {"before": before, "after": after, "measured": counts})
             if len(evaluation):
                 recorder.phase = "eval"
                 recorder.step = None

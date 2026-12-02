@@ -81,6 +81,8 @@ class MeasurementTests(unittest.TestCase):
         broken["warmup_steps"] = broken["max_steps"]
         with self.assertRaises(ValueError):
             validate_config(broken)
+        with self.assertRaisesRegex(ValueError, "block override"):
+            validate_config(dict(config, vllm_kv_cache_blocks=0))
 
     def test_failed_runs_are_not_summarized(self):
         with tempfile.TemporaryDirectory() as temp:

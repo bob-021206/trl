@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from functools import wraps
+from unittest.mock import patch
 
 
 def validate_lifecycle(generation, variant):
@@ -12,6 +13,34 @@ def validate_lifecycle(generation, variant):
             f"Variant {variant!r} does not match the source lifecycle. "
             "Use affected source for baseline; integrate Binyan's patch for awake/awake_cache."
         )
+
+
+@contextmanager
+def count_cache_pressure(engine):
+    """Count actual prefix-block removals and request preemptions on the colocated V1 engine."""
+    scheduler = engine.llm_engine.engine_core.engine_core.scheduler
+    pool = scheduler.kv_cache_manager.block_pool
+    counts = {"evictions": 0, "preemptions": 0}
+    evict_block = pool._maybe_evict_cached_block
+    preempt_request = scheduler._preempt_request
+
+    @wraps(evict_block)
+    def count_eviction(*args, **kwargs):
+        evicted = evict_block(*args, **kwargs)
+        counts["evictions"] += int(evicted)
+        return evicted
+
+    @wraps(preempt_request)
+    def count_preemption(*args, **kwargs):
+        result = preempt_request(*args, **kwargs)
+        counts["preemptions"] += 1
+        return result
+
+    with (
+        patch.object(pool, "_maybe_evict_cached_block", count_eviction),
+        patch.object(scheduler, "_preempt_request", count_preemption),
+    ):
+        yield counts
 
 
 @contextmanager
