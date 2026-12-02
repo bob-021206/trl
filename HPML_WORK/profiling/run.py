@@ -41,6 +41,7 @@ DEFAULTS = dict(
     followed_weight=0.0,
     temperature=1.0,
     save_adapter=False,
+    replay_generated_tokens=0,
 )
 
 
@@ -102,6 +103,7 @@ def validate_config(config):
         "demo_samples",
         "profile_wait",
         "memory_sampling_ms",
+        "replay_generated_tokens",
     ):
         if not isinstance(config[key], int) or config[key] < 0:
             raise ValueError(f"{key} must be a nonnegative integer")
@@ -117,6 +119,8 @@ def validate_config(config):
         raise ValueError("Training temperature must be positive")
     if Path(config["cell"]).parent.name not in ("w1", "w2", "w3"):
         raise ValueError("Expected a generated W1/W2/W3 cell directory")
+    if config["replay_generated_tokens"] and (Path(config["cell"]).parent.name != "w1" or config["eval_samples"]):
+        raise ValueError("Fixed replay takes a W1 cell and requires --eval-samples 0")
     if config["mode"] == "profile":
         required = sum(config[k] for k in ("warmup_steps", "profile_wait", "profile_warmup", "profile_active"))
         if config["max_steps"] < required:
@@ -153,6 +157,7 @@ def parse_args(argv=None):
         "num-generations",
         "per-device-train-batch-size",
         "gradient-accumulation-steps",
+        "replay-generated-tokens",
     ):
         parser.add_argument(f"--{name}", type=int)
     for name in ("learning-rate", "vllm-gpu-memory-utilization", "followed-weight", "temperature"):
@@ -176,7 +181,7 @@ def run_experiment(config, output):
     output.mkdir(parents=True, exist_ok=False)
     manifest = dict(
         schema_version=2,
-        kind="gpu_training",
+        kind="gpu_replay" if config["replay_generated_tokens"] else "gpu_training",
         status="running",
         config=config,
         started_unix_ns=time.time_ns(),
@@ -238,6 +243,18 @@ def run_experiment(config, output):
 
         cell = (ROOT / config["cell"]).resolve()
         train, evaluation, factory, rewards, meta, split, demos = load_workload(cell, config, recorder)
+        rollout = None
+        reward_weights = [1.0, config["followed_weight"]]
+        replay_tokens = config["replay_generated_tokens"]
+        if replay_tokens:
+            from .prefix_replay import fixed_w1_rollout, replay_reward
+
+            rollout = fixed_w1_rollout(
+                train, config["model"], config["revision"], replay_tokens, meta["grpo_config"]["vllm_max_model_length"]
+            )
+            factory = None
+            rewards = [replay_reward]
+            reward_weights = [1.0]
         manifest.update(
             data_meta=meta, split_sha256=hashlib.sha256(json.dumps(split, sort_keys=True).encode()).hexdigest()
         )
@@ -264,6 +281,7 @@ def run_experiment(config, output):
                 eval_dataset=evaluation if len(evaluation) else None,
                 environment_factory=factory,
                 reward_funcs=rewards,
+                rollout_func=rollout,
                 peft_config=LoraConfig(
                     r=config["lora_r"],
                     lora_alpha=2 * config["lora_r"],
@@ -288,12 +306,18 @@ def run_experiment(config, output):
                     temperature=config["temperature"],
                     bf16=True,
                     gradient_checkpointing=True,
-                    reward_weights=[1.0, config["followed_weight"]],
+                    reward_weights=reward_weights,
                     model_init_kwargs={"revision": config["revision"], "dtype": torch.bfloat16},
                     use_vllm=True,
+                    vllm_importance_sampling_correction=rollout is None,
                     vllm_mode="colocate",
                     vllm_enable_sleep_mode=True,
                     vllm_gpu_memory_utilization=config["vllm_gpu_memory_utilization"],
+                    generation_kwargs=(
+                        {"temperature": 0, "min_tokens": replay_tokens, "max_tokens": replay_tokens, "ignore_eos": True}
+                        if replay_tokens
+                        else None
+                    ),
                     chat_template_kwargs={"enable_thinking": False},
                     remove_unused_columns=False,
                     logging_steps=1,

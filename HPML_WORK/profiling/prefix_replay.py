@@ -13,19 +13,54 @@ from HPML_WORK.data_prepare.common import Lengths
 from HPML_WORK.data_prepare.w1_env import ChainArithmeticEnv, reference_trace
 
 from .recorder import write_json
-from .run import command, package_versions
 from .summarize import write_table
 
 
-def make_prefixes(lengths, row):
+def make_trace(lengths, row):
     prefixes = [lengths.prompt_ids(row["prompt"])]
     trace = reference_trace(**row)
+    mask = []
     for assistant, tool in zip(trace[:-1:2], trace[1::2], strict=True):
         arguments = assistant["tool_calls"][0]["function"]["arguments"]
-        prefixes.append(
-            prefixes[-1] + lengths.generated_ids(assistant["content"], arguments) + lengths.tool_suffix_ids(tool["content"])
-        )
-    return prefixes
+        emitted = lengths.generated_ids(assistant["content"], arguments)
+        observation = lengths.tool_suffix_ids(tool["content"])
+        prefixes.append(prefixes[-1] + emitted + observation)
+        mask.extend([1] * len(emitted) + [0] * len(observation))
+    final_tokens = lengths.generated_ids(trace[-1]["content"])
+    completion = prefixes[-1][len(prefixes[0]) :] + final_tokens
+    return prefixes, completion, mask + [1] * len(final_tokens)
+
+
+def fixed_w1_rollout(dataset, model, revision, generated_tokens, max_model_length):
+    lengths = Lengths(model, [ChainArithmeticEnv.get_op], revision=revision)
+    examples = {row["prompt"][-1]["content"]: make_trace(lengths, row) for row in dataset}
+    longest = max(len(prefixes[-1]) for prefixes, _, _ in examples.values())
+    if longest + generated_tokens > max_model_length:
+        raise ValueError("Fixed generations exceed the workload's context budget")
+
+    def rollout(prompts, trainer):
+        batch = [examples[prompt[-1]["content"]] for prompt in prompts]
+        turns = zip(*(prefixes for prefixes, _, _ in batch), strict=True)
+        for turn in turns:
+            _, completions, _, _ = trainer.vllm_generation.generate(
+                list(turn), images=None, num_generations=trainer.num_generations
+            )
+            if any(len(completion) != generated_tokens for completion in completions):
+                raise RuntimeError("Generation length differed from the fixed replay budget")
+        # Teacher-forced transcripts hold the training tensors fixed across cache modes.
+        return {
+            "prompt_ids": [prefixes[0] for prefixes, _, _ in batch],
+            "completion_ids": [completion for _, completion, _ in batch],
+            "env_mask": [mask for _, _, mask in batch],
+            "logprobs": None,
+        }
+
+    return rollout
+
+
+def replay_reward(completions, **kwargs):
+    """Keep the policy fixed while running forward, backward, and optimizer work."""
+    return [0.0] * len(completions)
 
 
 def invalidate(engine):
@@ -158,6 +193,8 @@ def main():
 
     import trl.generation.vllm_generation as backend
 
+    from .run import command, package_versions
+
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = {
         "status": "running",
@@ -177,7 +214,7 @@ def main():
         meta = json.loads((args.cell / "meta.json").read_text())
         sample_count = args.warmup + args.pairs
         lengths = Lengths(args.model, [ChainArithmeticEnv.get_op], revision=args.revision)
-        prefixes = [make_prefixes(lengths, data[index]) for index in range(sample_count)]
+        prefixes = [make_trace(lengths, data[index])[0] for index in range(sample_count)]
         manifest["input_sha256"] = hashlib.sha256(json.dumps(prefixes).encode()).hexdigest()
         manifest["dataset_sha256"] = meta["sha256"]
         manifest["adapter_sha256"] = hashlib.sha256((args.adapter / "adapter_model.safetensors").read_bytes()).hexdigest()
