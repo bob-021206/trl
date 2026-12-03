@@ -102,6 +102,8 @@ Skip that integration if it is already present. The runner rejects a variant tha
 
 [Matched A/B/C and KV cache pressure](docs/tech2-abc-cache-pressure.md) measures both techniques in a shared workload and repeats a fixed-work replay at different allocated KV capacities.
 
+[Natural training at two KV capacities](docs/tech2-natural-capacity.md) crosses APC on/off with 5,632/9,088 KV slots at K=8 to measure throughput, peak memory, eviction, and preemption during live policy updates.
+
 Generate the W1 cell in the data environment and check it before training.
 
 ```bash
