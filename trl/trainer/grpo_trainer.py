@@ -1172,6 +1172,7 @@ class GRPOTrainer(_BaseTrainer):
                 * args.vllm_tensor_parallel_size
                 * args.steps_per_generation,
                 enable_sleep_mode=args.vllm_enable_sleep_mode,
+                enable_prefix_caching=args.vllm_enable_prefix_caching,
                 model_impl=args.vllm_model_impl,
                 trust_remote_code=args.trust_remote_code,
                 # Generation configuration
@@ -2244,6 +2245,9 @@ class GRPOTrainer(_BaseTrainer):
         # Copy the prompts to avoid modifying the original list
         prompts = copy.deepcopy(prompts)
 
+        if self.use_vllm:
+            self.vllm_generation.reset_prefix_cache_stats()
+
         if self.rollout_func is not None:
             # Keep vLLM weights in sync for custom rollouts that rely on vLLM utilities.
             if self.use_vllm and self.state.global_step != self._last_loaded_step:
@@ -2365,6 +2369,30 @@ class GRPOTrainer(_BaseTrainer):
                 (agg_tool_failure_count / agg_tool_call_count).item() if agg_tool_call_count > 0 else 0.0
             )
             self._metrics[mode]["tools/failure_frequency"].append(failure_frequency)
+
+        if self.use_vllm:
+            cache_stats = self.vllm_generation.get_prefix_cache_stats()
+            cache_totals = torch.tensor(
+                [
+                    cache_stats["prompt_tokens"],
+                    cache_stats["cached_tokens"],
+                    cache_stats["followup_prompt_tokens"],
+                    cache_stats["followup_cached_tokens"],
+                ],
+                device=device,
+                dtype=torch.long,
+            )
+            agg_cache_totals = self.accelerator.gather(cache_totals).view(-1, 4).sum(dim=0)
+            agg_prompt_tokens_vllm, agg_cached_tokens, agg_followup_prompt_tokens, agg_followup_cached_tokens = (
+                agg_cache_totals.tolist()
+            )
+            if agg_prompt_tokens_vllm > 0:
+                self._metrics[mode]["vllm/prefix_cache_hit_rate"].append(agg_cached_tokens / agg_prompt_tokens_vllm)
+                self._metrics[mode]["vllm/prefix_cache_cached_tokens"].append(float(agg_cached_tokens))
+            if agg_followup_prompt_tokens > 0:
+                self._metrics[mode]["vllm/prefix_cache_followup_hit_rate"].append(
+                    agg_followup_cached_tokens / agg_followup_prompt_tokens
+                )
 
         return prompt_ids, completion_ids, tool_mask, completions, logprobs, extra_fields, images, tool_images
 

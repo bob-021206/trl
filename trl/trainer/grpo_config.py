@@ -166,6 +166,11 @@ class GRPOConfig(_BaseConfig):
             Control the tensor parallel size for vLLM. This setting only applies when `vllm_mode` is set to
             `"colocate"`. If you are using `vllm_mode="server"`, this parameter must be passed separately when
             launching the vLLM server via the `--vllm_tensor_parallel_size` flag.
+        vllm_enable_prefix_caching (`bool` or `None`, *optional*):
+            Whether to enable vLLM automatic prefix caching in colocated mode. When `None` (default), vLLM's own
+            default is used. Set to `True` to explicitly reuse shared KV cache prefixes across multi-turn rollout
+            turns, or `False` to disable prefix caching. This setting only applies when `vllm_mode` is set to
+            `"colocate"`.
 
         > Parameters that control the training
 
@@ -673,6 +678,13 @@ class GRPOConfig(_BaseConfig):
             "help": "Control the tensor parallel size for vLLM. This setting only applies when `vllm_mode` is set "
             "to `'colocate'`. If you are using `vllm_mode='server'`, this parameter must be passed separately when "
             "launching the vLLM server via the `--vllm_tensor_parallel_size` flag."
+        },
+    )
+    vllm_enable_prefix_caching: bool | None = field(
+        default=None,
+        metadata={
+            "help": "Whether to enable vLLM automatic prefix caching in colocated mode. When `None` (default), "
+            "vLLM's own default is used. This setting only applies when `vllm_mode` is set to `'colocate'`."
         },
     )
 

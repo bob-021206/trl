@@ -299,18 +299,28 @@ def run_experiment(config, output):
             cache_snapshot=cache_snapshot if blocks is not None else None,
         )
         original_llm = backend.LLM
+        supports_prefix_caching_arg = (
+            hasattr(GRPOConfig, "__dataclass_fields__")
+            and "vllm_enable_prefix_caching" in GRPOConfig.__dataclass_fields__
+        )
 
         def configured_llm(*llm_args, **llm_kwargs):
-            # Experimental controls only; the checked-out TRL source owns the sleep lifecycle.
+            # Experimental controls only; the checked-out TRL source owns the sleep lifecycle
+            # and (when supported) the prefix caching config.
             llm_kwargs.update(
-                enable_prefix_caching=VARIANTS[config["variant"]],
                 seed=config["seed"],
                 revision=config["revision"],
                 tokenizer_revision=config["revision"],
             )
+            if not supports_prefix_caching_arg:
+                llm_kwargs["enable_prefix_caching"] = VARIANTS[config["variant"]]
             if blocks is not None:
                 llm_kwargs["num_gpu_blocks_override"] = blocks
             return original_llm(*llm_args, **llm_kwargs)
+
+        grpo_prefix_caching_kwargs = (
+            {"vllm_enable_prefix_caching": VARIANTS[config["variant"]]} if supports_prefix_caching_arg else {}
+        )
 
         with patch.object(backend, "LLM", configured_llm):
             trainer = GRPOTrainer(
@@ -351,6 +361,7 @@ def run_experiment(config, output):
                     vllm_mode="colocate",
                     vllm_enable_sleep_mode=True,
                     vllm_gpu_memory_utilization=config["vllm_gpu_memory_utilization"],
+                    **grpo_prefix_caching_kwargs,
                     generation_kwargs=(
                         {
                             "temperature": 0,

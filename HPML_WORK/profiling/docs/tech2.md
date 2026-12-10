@@ -2,6 +2,8 @@
 
 Tech 2 uses vLLM Automatic Prefix Caching (APC) with the existing TRL rollout-level sleep policy. Stage A sleeps after each generation turn with APC off. Stage B sleeps after the rollout with APC off. Stage C keeps the same rollout-level sleep policy and enables APC.
 
+In TRL, Tech 2 adds native `GRPOConfig.vllm_enable_prefix_caching` / `VLLMGeneration(enable_prefix_caching=...)` control for colocated vLLM and accumulates per-rollout prefix cache statistics (`vllm/prefix_cache_hit_rate`, `vllm/prefix_cache_cached_tokens`, and `vllm/prefix_cache_followup_hit_rate`) in `GRPOTrainer`. Unit tests live in [`tests/test_vllm_prefix_caching.py`](../../../tests/test_vllm_prefix_caching.py).
+
 The results below use Qwen3-0.6B BF16, rank-8 LoRA, vLLM 0.32.0, and one RTX 5060 Laptop GPU. Complete chains per minute counts correctly ordered tool chains per minute of measured training, including rollout, reward, and optimizer work. Warmup, setup, and held-out evaluation are outside the timing window. [Numeric results for all arms](tech2-results.csv)
 
 | Experiment | Result |
