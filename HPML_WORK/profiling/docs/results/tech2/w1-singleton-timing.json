@@ -1,9 +1,0 @@
-{
-  "paired_rollouts": 24,
-  "reuse_median_ms": 280.03319049457787,
-  "cold_median_ms": 315.1025520019175,
-  "median_paired_savings_ms": 34.8313544964185,
-  "median_paired_savings_fraction": 0.11063888755474006,
-  "cached_followup_tokens": 25344,
-  "followup_prompt_tokens": 39673
-}
