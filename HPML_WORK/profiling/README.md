@@ -104,6 +104,8 @@ Skip that integration if it is already present. The runner rejects a variant tha
 
 [Natural training at two KV capacities](docs/tech2-natural-capacity.md) crosses APC on/off with 5,632/9,088 KV slots at K=8 to measure throughput, peak memory, eviction, and preemption during live policy updates.
 
+[W2 two-hop retrieval pilot](docs/tech2-w2-pilot.md) runs the same prefix-cache toggle on a synthetic retrieval workload and reports rollout time, complete chains, and held-out answers.
+
 Generate the W1 cell in the data environment and check it before training.
 
 ```bash
