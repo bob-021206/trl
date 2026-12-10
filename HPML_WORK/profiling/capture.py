@@ -106,7 +106,9 @@ def memory_history(torch, config, output):
             torch.cuda.memory._record_memory_history(enabled=None)
 
 
-def measurement_callback(torch, TrainerCallback, recorder, config, profiler_ref, allocator_samples, cache_snapshot=None):
+def measurement_callback(
+    torch, TrainerCallback, recorder, config, profiler_ref, allocator_samples, cache_snapshot=None
+):
     class MeasurementCallback(TrainerCallback):
         active = None
         optimizer = None

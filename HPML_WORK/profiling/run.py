@@ -352,7 +352,12 @@ def run_experiment(config, output):
                     vllm_enable_sleep_mode=True,
                     vllm_gpu_memory_utilization=config["vllm_gpu_memory_utilization"],
                     generation_kwargs=(
-                        {"temperature": 0, "min_tokens": replay_tokens, "max_tokens": replay_tokens, "ignore_eos": True}
+                        {
+                            "temperature": 0,
+                            "min_tokens": replay_tokens,
+                            "max_tokens": replay_tokens,
+                            "ignore_eos": True,
+                        }
                         if replay_tokens
                         else None
                     ),
@@ -407,7 +412,9 @@ def run_experiment(config, output):
                 before, after = callback.cache_stats_before, cache_snapshot()
                 counts = {key: after[key] - before[key] for key in after}
                 manifest["cache_metrics"].update(counts)
-                manifest["cache_metrics"]["pressure_source"] = "vLLM V1 block pool and scheduler; excludes cache resets"
+                manifest["cache_metrics"]["pressure_source"] = (
+                    "vLLM V1 block pool and scheduler; excludes cache resets"
+                )
                 write_json(output / "vllm-cache-stats.json", {"before": before, "after": after, "measured": counts})
             if len(evaluation):
                 recorder.phase = "eval"

@@ -217,7 +217,9 @@ def main():
         prefixes = [make_trace(lengths, data[index])[0] for index in range(sample_count)]
         manifest["input_sha256"] = hashlib.sha256(json.dumps(prefixes).encode()).hexdigest()
         manifest["dataset_sha256"] = meta["sha256"]
-        manifest["adapter_sha256"] = hashlib.sha256((args.adapter / "adapter_model.safetensors").read_bytes()).hexdigest()
+        manifest["adapter_sha256"] = hashlib.sha256(
+            (args.adapter / "adapter_model.safetensors").read_bytes()
+        ).hexdigest()
         model_length = meta["grpo_config"]["vllm_max_model_length"]
         if max(len(prefixes_in_sample[-1]) for prefixes_in_sample in prefixes) + args.generated_tokens > model_length:
             raise ValueError("The fixed completion length exceeds the replay context budget")
