@@ -35,6 +35,6 @@ The full-step replay keeps the policy fixed with a constant reward and uses teac
 
 ## Reproduction
 
-The singleton replay used commit `22aa584e`. The full-step pair used `ad36f517` and matched-run key `b8769c1a6397eab4`. The run directory is `HPML_WORK/profiling/runs/tech2-0.6b-fixed-replay/`. It holds the launch scripts, per-call timings, cold-reference output, full-step manifests and raw events, and `step-audit.json`.
+The singleton replay used commit `22aa584e`. The full-step pair used `ad36f517` and matched-run key `b8769c1a6397eab4`. The result files include [singleton timing](results/tech2/w1-singleton-timing.json), [weight synchronization and cold-reference outputs](results/tech2/w1-weight-freshness.json), and the [K=2 full-step audit](results/tech2/w1-k2-fixed-step.json).
 
 The [fixed W1 commands](../README.md#fixed-w1-replay) accept a model, revision, and GPU memory fraction. The Qwen3-4B full-step arguments passed a configuration dry-run. The singleton weight check on 4B takes a trained adapter for the 4B checkpoint.

@@ -1,0 +1,47 @@
+{
+  "matched_steps": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "runs": [
+    {
+      "run": "HPML_WORK/profiling/runs/tech2-0.6b-followup/replay-k8-s0-m0p27-awake_cache",
+      "vllm_budget": 0.27,
+      "kv_slots": 6864,
+      "step_p50_ms": 10073.526476,
+      "engine_p50_ms": 1656.3874309999999,
+      "followup_cached_tokens": 395344,
+      "followup_prompt_tokens": 433478,
+      "followup_cache_hit_rate": 0.9120278307088249,
+      "device_peak_gib": 3.8936500549316406
+    },
+    {
+      "run": "HPML_WORK/profiling/runs/tech2-0.6b-followup/replay-k8-s0-m0p30-awake_cache",
+      "vllm_budget": 0.3,
+      "kv_slots": 9088,
+      "step_p50_ms": 8527.5195645,
+      "engine_p50_ms": 1413.3932854999998,
+      "followup_cached_tokens": 395344,
+      "followup_prompt_tokens": 433478,
+      "followup_cache_hit_rate": 0.9120278307088249,
+      "device_peak_gib": 4.129978179931641
+    },
+    {
+      "run": "HPML_WORK/profiling/runs/tech2-0.6b-followup/replay-k8-s0-m0p36-awake_cache",
+      "vllm_budget": 0.36,
+      "kv_slots": 13552,
+      "step_p50_ms": 10102.606442,
+      "engine_p50_ms": 1677.0564630000001,
+      "followup_cached_tokens": 395344,
+      "followup_prompt_tokens": 433478,
+      "followup_cache_hit_rate": 0.9120278307088249,
+      "device_peak_gib": 4.608493804931641
+    }
+  ]
+}

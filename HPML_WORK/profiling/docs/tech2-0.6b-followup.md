@@ -40,6 +40,6 @@ All three reused exactly 395,344 of 433,478 follow-up tokens. The 0.30 setting h
 
 ## Records
 
-The local run directory is `HPML_WORK/profiling/runs/tech2-0.6b-followup/`. It contains all ten completed jobs, `run-index.tsv`, the exact launch commands, per-turn cache counters, NVML samples, pair audits, the capacity audit, and the three-panel figure. The four natural runs each saved a final adapter. `run-case.sh`, `run-natural.sh`, and `run-remaining.sh` document the execution order and options. `audit-pair.py` and `audit-budget.py` reproduce the comparisons from their run directories.
+The result files include the fixed-work audits at [K=4](results/tech2/w1-k4-fixed-step.json) and [K=8](results/tech2/w1-k8-fixed-step.json), the K=2 natural-rollout audits at [seed 1](results/tech2/w1-k2-natural-seed1.json) and [seed 2](results/tech2/w1-k2-natural-seed2.json), and the [K=8 capacity scan](results/tech2/w1-k8-initial-capacity.json).
 
-The [parameterized profiling entry points](../README.md#tech-2-long-run-pair) remain available for the 4B checkpoint on a larger GPU.
+The [parameterized profiling entry points](../README.md#recreate-the-k2-pilot-and-warm-start-adapter) remain available for the 4B checkpoint on a larger GPU.

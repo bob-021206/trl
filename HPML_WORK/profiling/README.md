@@ -2,7 +2,7 @@
 
 This harness measures the real tool-calling GRPO workload: rollout and optimizer-step latency, generated-token throughput, GPU memory, and task quality. It also exports PyTorch traces for Perfetto and NVTX ranges for Nsight Systems.
 
-The results below use **Qwen3-4B on W1/K2_L64_P256**.
+The profiling examples use **Qwen3-4B on W1/K2_L64_P256**. The [Tech 2 benchmark reports](#tech-2-experiments) cover Qwen3-0.6B on W1 and W2.
 
 ## 1. What runs and where the code lives
 
@@ -92,7 +92,7 @@ git cherry-pick 4b9eb201e2a9efa5e9749311d6aa8ec29d85b6cf
 
 Skip that integration if it is already present. The runner rejects a variant that does not match the source lifecycle. The supplied A runs use baseline source; B uses the same awake patch in all three modes. Each run's `manifest.json` records its exact commit.
 
-### Tech 2 long-run pair
+### Tech 2 experiments
 
 [Qwen3-0.6B pilot results](docs/tech2-qwen3-0.6b.md) include cache reuse, step timing, and held-out quality.
 
@@ -105,6 +105,10 @@ Skip that integration if it is already present. The runner rejects a variant tha
 [Natural training at two KV capacities](docs/tech2-natural-capacity.md) crosses APC on/off with 5,632/9,088 KV slots at K=8 to measure throughput, peak memory, eviction, and preemption during live policy updates.
 
 [W2 two-hop retrieval pilot](docs/tech2-w2-pilot.md) runs the same prefix-cache toggle on a synthetic retrieval workload and reports rollout time, complete chains, and held-out answers.
+
+The [result files](docs/results/tech2/README.md) include numeric comparison tables and the cache-freshness audit. The linked reports include figures and reproduction commands.
+
+#### Recreate the K=2 pilot and warm-start adapter
 
 Generate the W1 cell in the data environment and check it before training.
 
@@ -119,7 +123,7 @@ Run B and C serially on the same GPU, using the same seed, model revision, memor
 MODEL=Qwen/Qwen3-0.6B
 REVISION=c1899de289a04d12100db370d81485cdf75e47ca
 MEMORY_FRACTION=0.30
-RUNS=HPML_WORK/profiling/runs/tech2-0.6b
+RUNS=HPML_WORK/profiling/runs/tech2-0.6b-k2-long-s0
 mkdir -p "$RUNS"
 
 for variant in awake awake_cache; do
@@ -133,6 +137,8 @@ for variant in awake awake_cache; do
     --output "$RUNS/$variant"
 done
 ```
+
+Use the resulting `awake/final_model` for the shared-adapter experiments. The reports record the original adapter hash. A rerun from the same seed regenerates an adapter on the current hardware and software stack.
 
 To run the same comparison with Qwen3-4B, use `MODEL=Qwen/Qwen3-4B`, `REVISION=1cfa9a7208912126459214e8b04321603b3df60c`, and a new `RUNS` directory. The team used `MEMORY_FRACTION=0.45` on a 48 GiB A6000 for the 4B smoke cell. Check the memory budget on the target workload before running both long jobs.
 
@@ -149,7 +155,7 @@ CELL=HPML_WORK/data_prepare/out/w1/K2_L256_P256
 RUNS=HPML_WORK/profiling/runs/tech2-fixed-example
 python -m HPML_WORK.profiling.prefix_replay \
   --model "$MODEL" --revision "$REVISION" --gpu-memory-utilization "$MEMORY_FRACTION" \
-  --adapter HPML_WORK/profiling/runs/tech2-0.6b/awake_cache/final_model \
+  --adapter HPML_WORK/profiling/runs/tech2-0.6b-k2-long-s0/awake_cache/final_model \
   --cell "$CELL" --pairs 24 --warmup 4 --generated-tokens 16 \
   --output "$RUNS/generation"
 

@@ -44,13 +44,44 @@ A second fixed-work comparison forced 288 generated tokens per request and measu
 | 568 | 9,088 | 91.6% | 1,141 | 0 | 34.499 s |
 | 336 | 5,376 | 91.6% | 1,919 | 23 | 36.152 s |
 
-Reducing capacity produced 23 preemption events and a 4.8% higher median step in this diagnostic pair. Follow-up hit rate reflects cached tokens at the requests' initial prefill. The scheduler counter also captures interrupted requests that resume later. The probe ran once per setting, so the latency delta describes this pair. [Long-decode CSV](../runs/tech2-0.6b-abc-pressure/pressure-long-results.csv)
+Reducing capacity produced 23 preemption events and a 4.8% higher median step in this diagnostic pair. Follow-up hit rate reflects cached tokens at the requests' initial prefill. The scheduler counter also captures interrupted requests that resume later. The probe ran once per setting, so the latency delta describes this pair. [Long-decode CSV](results/tech2/w1-k8-preemption.csv)
 
 ## Reproduce
 
-The [local experiment directory](../runs/tech2-0.6b-abc-pressure) contains each exact launch command, software and source manifests, train and eval logs, raw profiling events, NVML samples, pair audits, and analysis scripts. See the [A/B/C CSV](../runs/tech2-0.6b-abc-pressure/abc-results.csv), [A/B/C figure](../runs/tech2-0.6b-abc-pressure/abc-efficiency.png), [pressure CSV](../runs/tech2-0.6b-abc-pressure/pressure-results.csv), and [pressure figure](../runs/tech2-0.6b-abc-pressure/kv-pressure.png).
+Review the [A/B/C CSV](results/tech2/w1-abc.csv), [A/B/C figure](assets/tech2-w1-abc.png), [pressure CSV](results/tech2/w1-k8-kv-pressure.csv), and [pressure figure](assets/tech2-w1-kv-pressure.png).
 
-To reproduce the baseline source, start a detached checkout at `6f947171` and restore `trl/` from `abcdd497`. Run the profiling command from that checkout with `--variant baseline`, pointing `--cell` and `--initial-adapter` to the same absolute paths used by B/C. Run B and C from `6f947171` with `--variant awake` and `--variant awake_cache`. Commands require the prepared [training environment](../README.md#environment-and-shared-settings) and a fresh `--output` for each arm.
+From the repository root, first prepare the [training environment](../README.md#environment-and-shared-settings), the [K=4 cell](tech2-natural-efficiency.md#reproduce), and the [K=2 adapter](../README.md#recreate-the-k2-pilot-and-warm-start-adapter). Use a fresh run directory and execute the arms serially.
+
+```bash
+REPO=$(pwd)
+RUNS="$REPO/HPML_WORK/profiling/runs/tech2-abc-repeat"
+CELL="$REPO/HPML_WORK/data_prepare/out/w1/K4_L256_P256"
+ADAPTER="$REPO/HPML_WORK/profiling/runs/tech2-0.6b-k2-long-s0/awake/final_model"
+
+mkdir -p "$RUNS"
+git worktree add --detach "$RUNS/awake-source" 6f947171
+git worktree add --detach "$RUNS/baseline-source" 6f947171
+git -C "$RUNS/baseline-source" restore --source=abcdd497 --worktree -- trl
+
+for seed in 0 1; do
+  variants=(baseline awake awake_cache)
+  if [[ "$seed" == 1 ]]; then variants=(awake_cache awake baseline); fi
+  for variant in "${variants[@]}"; do
+    source_dir="$RUNS/awake-source"
+    if [[ "$variant" == baseline ]]; then source_dir="$RUNS/baseline-source"; fi
+    (
+      cd "$source_dir"
+      PYTHONPATH="$source_dir" "$REPO/.venv-issue7429/bin/python" -u -m HPML_WORK.profiling.run \
+        --model Qwen/Qwen3-0.6B --revision c1899de289a04d12100db370d81485cdf75e47ca \
+        --initial-adapter "$ADAPTER" --cell "$CELL" \
+        --variant "$variant" --seed "$seed" --max-steps 64 --warmup-steps 6 \
+        --eval-samples 32 --followed-weight 1.0 --learning-rate 3e-5 \
+        --vllm-gpu-memory-utilization 0.30 --save-adapter \
+        --output "$RUNS/s${seed}-${variant}"
+    )
+  done
+done
+```
 
 For the pressure experiment, use `9bab1148` and run from the repo root. Run these serially on the same GPU.
 

@@ -40,7 +40,7 @@ These runs establish a training-throughput gain for the tested 0.6B W1 settings.
 
 ## Reproduce
 
-From the repo root, generate and validate the K=4 and K=8 cells with the [data environment](../README.md#environment-and-shared-settings). Use the cache-off K=2 seed-0 checkpoint from the [96-step run](../README.md#tech-2-long-run-pair) as `INITIAL_ADAPTER`. Set `RUNS` to a new output directory.
+From the repo root, generate and validate the K=4 and K=8 cells with the [data environment](../README.md#environment-and-shared-settings). Use the cache-off K=2 seed-0 checkpoint from the [96-step run](../README.md#recreate-the-k2-pilot-and-warm-start-adapter) as `INITIAL_ADAPTER`. Set `RUNS` to a new output directory.
 
 ```bash
 INITIAL_ADAPTER=HPML_WORK/profiling/runs/tech2-0.6b-k2-long-s0/awake/final_model
@@ -75,4 +75,4 @@ done
 
 For a Qwen3-4B comparison, set its model ID and revision, use a matching Qwen3-4B LoRA checkpoint for both variants, and select a memory budget on a GPU that can fit the workload. The results here are from Qwen3-0.6B.
 
-The benchmark source was `15fbd1acd247c394419184da11b0ea4ec8ab339b`. All eight jobs exited successfully. The logs preserve the CUDA allocator message observed during teardown after results and adapters had been written. The [local run directory](../runs/tech2-0.6b-natural-long-chains) contains the exact commands, logs, configs, raw performance events, memory samples, held-out results, final adapters, and pair audits. See the [comparison CSV](../runs/tech2-0.6b-natural-long-chains/efficiency-comparison.csv) and [figure](../runs/tech2-0.6b-natural-long-chains/efficiency.png).
+The benchmark source was `15fbd1acd247c394419184da11b0ea4ec8ab339b`. All eight jobs exited successfully. The logs preserve the CUDA allocator message observed during teardown after results and adapters had been written. [Comparison CSV](results/tech2/w1-natural-efficiency.csv) · [Figure](assets/tech2-w1-natural-efficiency.png)

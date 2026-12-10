@@ -33,6 +33,6 @@ The [fixed replay follow-up](tech2-fixed-replay.md) measured controlled generati
 - Split SHA-256 `a822bec3f9d60c7760c3342f56a4e67b2c9cfa0d251d38fcc0697f1123a046e7`
 - Matched-run comparison key `49a3bb2f418818fb`
 
-The local run directory is `HPML_WORK/profiling/runs/tech2-0.6b-k2-long-s0/`. It contains both console logs, manifests, raw event logs, cache data by generation turn, memory samples, held-out results, final adapters, and the paired audit. The exact launch commands are in `run-variant.sh`.
+The [reproduction commands](../README.md#recreate-the-k2-pilot-and-warm-start-adapter) generate the K=2 workload and run both variants, saving the final adapters. The [paired audit](results/tech2/w1-k2-pilot.json) records the rollout and training measurements from the original experiment.
 
-Use the [same B/C entry point](../README.md#tech-2-long-run-pair) with the pinned Qwen3-4B revision and a memory budget checked on the target GPU. The 4B arguments passed the CLI dry-run. This pilot executed the 0.6B configuration.
+Use the [same B/C entry point](../README.md#recreate-the-k2-pilot-and-warm-start-adapter) with the pinned Qwen3-4B revision and a memory budget checked on the target GPU. The 4B arguments passed the CLI dry-run. This pilot executed the 0.6B configuration.

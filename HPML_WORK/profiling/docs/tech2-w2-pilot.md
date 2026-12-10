@@ -45,4 +45,4 @@ for variant in awake_cache awake; do
 done
 ```
 
-The [local run directory](../runs/tech2-w2-k2-top1) contains the data-validation log, launch commands, manifests, profiling events, cache counters, and saved adapters. [Comparison audit](../runs/tech2-w2-k2-top1/comparison.json)
+The [comparison audit](results/tech2/w2-k2-top1.json) includes both run summaries, measured search counts, and held-out results.

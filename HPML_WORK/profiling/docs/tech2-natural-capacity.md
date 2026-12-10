@@ -59,4 +59,4 @@ for seed in 0 1; do
 done
 ```
 
-The [local run directory](../runs/tech2-0.6b-natural-capacity) contains the exact launch commands, software and source manifests, profiler events, memory samples, held-out results, final weights, and paired audits. See the [comparison CSV](../runs/tech2-0.6b-natural-capacity/natural-capacity-results.csv) and [figure](../runs/tech2-0.6b-natural-capacity/natural-capacity.png).
+The [comparison CSV](results/tech2/w1-k8-natural-capacity.csv) includes all eight arms and both timing and quality metrics. [Figure](assets/tech2-w1-natural-capacity.png)
