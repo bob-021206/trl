@@ -45,6 +45,9 @@ DEFAULTS = dict(
     initial_adapter=None,
     replay_generated_tokens=0,
     vllm_kv_cache_blocks=None,
+    vllm_rollout_micro_batch_size=None,
+    vllm_rollout_kv_budget_utilization=0.85,
+    count_cache_pressure=False,
 )
 
 
@@ -121,6 +124,11 @@ def validate_config(config):
     blocks = config["vllm_kv_cache_blocks"]
     if blocks is not None and (type(blocks) is not int or blocks < 1):
         raise ValueError("The vLLM KV cache block override must be a positive integer")
+    mb = config["vllm_rollout_micro_batch_size"]
+    if mb is not None and mb != "auto" and (type(mb) is not int or mb < 1):
+        raise ValueError("vllm_rollout_micro_batch_size must be None, 'auto', or a positive integer")
+    if not (0 < config["vllm_rollout_kv_budget_utilization"] <= 1):
+        raise ValueError("vllm_rollout_kv_budget_utilization must be in (0, 1]")
     if config["temperature"] <= 0:
         raise ValueError("Training temperature must be positive")
     if Path(config["cell"]).parent.name not in ("w1", "w2", "w3"):
@@ -135,6 +143,15 @@ def validate_config(config):
             raise ValueError(f"Profiler schedule needs at least {required} optimizer steps")
     if config["memory_snapshot"] and config["mode"] == "benchmark":
         raise ValueError("Memory history adds overhead; use --mode profile or nsight for snapshots")
+
+
+def _parse_micro_batch_size(value):
+    if value == "auto":
+        return "auto"
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("vllm-rollout-micro-batch-size must be 'auto' or a positive integer")
+    return parsed
 
 
 def parse_args(argv=None):
@@ -169,9 +186,16 @@ def parse_args(argv=None):
         "vllm-kv-cache-blocks",
     ):
         parser.add_argument(f"--{name}", type=int)
-    for name in ("learning-rate", "vllm-gpu-memory-utilization", "followed-weight", "temperature"):
+    parser.add_argument("--vllm-rollout-micro-batch-size", type=_parse_micro_batch_size)
+    for name in (
+        "learning-rate",
+        "vllm-gpu-memory-utilization",
+        "vllm-rollout-kv-budget-utilization",
+        "followed-weight",
+        "temperature",
+    ):
         parser.add_argument(f"--{name}", type=float)
-    for name in ("with-stack", "memory-snapshot", "cuda-events", "save-adapter"):
+    for name in ("with-stack", "memory-snapshot", "cuda-events", "save-adapter", "count-cache-pressure"):
         parser.add_argument(f"--{name}", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_text())
@@ -285,6 +309,7 @@ def run_experiment(config, output):
             adapter_weights = load_peft_weights(adapter, device="cpu")
         profiler_ref = [None]
         blocks = config["vllm_kv_cache_blocks"]
+        track_cache_pressure = blocks is not None or bool(config["count_cache_pressure"])
 
         def cache_snapshot():
             return pressure_counts.copy()
@@ -296,13 +321,12 @@ def run_experiment(config, output):
             config,
             profiler_ref,
             allocator_samples,
-            cache_snapshot=cache_snapshot if blocks is not None else None,
+            cache_snapshot=cache_snapshot if track_cache_pressure else None,
         )
         original_llm = backend.LLM
-        supports_prefix_caching_arg = (
-            hasattr(GRPOConfig, "__dataclass_fields__")
-            and "vllm_enable_prefix_caching" in GRPOConfig.__dataclass_fields__
-        )
+        grpo_fields = getattr(GRPOConfig, "__dataclass_fields__", {})
+        supports_prefix_caching_arg = "vllm_enable_prefix_caching" in grpo_fields
+        supports_micro_batch_arg = "vllm_rollout_micro_batch_size" in grpo_fields
 
         def configured_llm(*llm_args, **llm_kwargs):
             # Experimental controls only; the checked-out TRL source owns the sleep lifecycle
@@ -321,6 +345,13 @@ def run_experiment(config, output):
         grpo_prefix_caching_kwargs = (
             {"vllm_enable_prefix_caching": VARIANTS[config["variant"]]} if supports_prefix_caching_arg else {}
         )
+        if config["vllm_rollout_micro_batch_size"] is not None:
+            if not supports_micro_batch_arg:
+                raise RuntimeError("This TRL checkout does not support vllm_rollout_micro_batch_size")
+            grpo_prefix_caching_kwargs["vllm_rollout_micro_batch_size"] = config["vllm_rollout_micro_batch_size"]
+            grpo_prefix_caching_kwargs["vllm_rollout_kv_budget_utilization"] = config[
+                "vllm_rollout_kv_budget_utilization"
+            ]
 
         with patch.object(backend, "LLM", configured_llm):
             trainer = GRPOTrainer(
@@ -411,7 +442,9 @@ def run_experiment(config, output):
         sampler = MemorySampler(torch, recorder, config["memory_sampling_ms"], config["nvml_uuid"])
         recorder.phase = "train"
         sampler.start()
-        pressure_context = count_cache_pressure(trainer.vllm_generation.llm) if blocks is not None else nullcontext()
+        pressure_context = (
+            count_cache_pressure(trainer.vllm_generation.llm) if track_cache_pressure else nullcontext()
+        )
         with pressure_context as pressure_counts, instrument(trainer, recorder):
             with memory_history(torch, config, output), profiler_context(torch, config, output) as prof:
                 profiler_ref[0] = prof
@@ -419,7 +452,7 @@ def run_experiment(config, output):
                     trainer.train()
                     torch.cuda.synchronize()
             profiler_ref[0] = None
-            if blocks is not None:
+            if track_cache_pressure:
                 before, after = callback.cache_stats_before, cache_snapshot()
                 counts = {key: after[key] - before[key] for key in after}
                 manifest["cache_metrics"].update(counts)

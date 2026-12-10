@@ -171,6 +171,16 @@ class GRPOConfig(_BaseConfig):
             default is used. Set to `True` to explicitly reuse shared KV cache prefixes across multi-turn rollout
             turns, or `False` to disable prefix caching. This setting only applies when `vllm_mode` is set to
             `"colocate"`.
+        vllm_rollout_micro_batch_size (`int`, `"auto"`, or `None`, *optional*):
+            Maximum number of trajectories to run concurrently through a multi-turn tool rollout when using colocated
+            vLLM. When `None` (default), the full generation batch runs concurrently. Setting a positive integer runs
+            sequential depth-first micro-batches so each micro-batch completes all tool turns before the next starts,
+            bounding concurrent KV cache demand. Setting `"auto"` chooses the largest safe micro-batch size from
+            vLLM's allocated KV cache capacity and `vllm_rollout_kv_budget_utilization` (falling back to full batch
+            when the KV pool is large enough).
+        vllm_rollout_kv_budget_utilization (`float`, *optional*, defaults to `0.85`):
+            Target fraction of vLLM's KV token slots used to size concurrent trajectories when
+            `vllm_rollout_micro_batch_size="auto"`. Must be in `(0, 1]`.
 
         > Parameters that control the training
 
@@ -687,6 +697,20 @@ class GRPOConfig(_BaseConfig):
             "vLLM's own default is used. This setting only applies when `vllm_mode` is set to `'colocate'`."
         },
     )
+    vllm_rollout_micro_batch_size: int | str | None = field(
+        default=None,
+        metadata={
+            "help": "Maximum number of trajectories run concurrently through a multi-turn tool rollout in colocated "
+            "vLLM mode (`None` = full batch, positive integer = fixed micro-batch, `'auto'` = KV-budget-aware sizing)."
+        },
+    )
+    vllm_rollout_kv_budget_utilization: float = field(
+        default=0.85,
+        metadata={
+            "help": "Fraction of vLLM KV token slots targeted when `vllm_rollout_micro_batch_size='auto'`. Must be "
+            "in `(0, 1]`."
+        },
+    )
 
     # Parameters that control the training
     beta: float = field(
@@ -1179,4 +1203,27 @@ class GRPOConfig(_BaseConfig):
             raise ValueError(
                 "At least one of `vllm_importance_sampling_clip_min` or `vllm_importance_sampling_clip_max` "
                 "must be set when `vllm_importance_sampling_mode` is a `*_truncate` mode."
+            )
+
+        if self.vllm_rollout_micro_batch_size is not None:
+            if isinstance(self.vllm_rollout_micro_batch_size, str):
+                if self.vllm_rollout_micro_batch_size != "auto":
+                    raise ValueError(
+                        "vllm_rollout_micro_batch_size must be None, 'auto', or a positive integer, got "
+                        f"{self.vllm_rollout_micro_batch_size!r}."
+                    )
+            elif (
+                isinstance(self.vllm_rollout_micro_batch_size, bool)
+                or not isinstance(self.vllm_rollout_micro_batch_size, int)
+                or self.vllm_rollout_micro_batch_size < 1
+            ):
+                raise ValueError(
+                    "vllm_rollout_micro_batch_size must be None, 'auto', or a positive integer, got "
+                    f"{self.vllm_rollout_micro_batch_size!r}."
+                )
+
+        if not (0.0 < self.vllm_rollout_kv_budget_utilization <= 1.0):
+            raise ValueError(
+                "vllm_rollout_kv_budget_utilization must be in (0, 1], got "
+                f"{self.vllm_rollout_kv_budget_utilization}."
             )

@@ -1186,6 +1186,8 @@ class GRPOTrainer(_BaseTrainer):
                 generation_kwargs=args.generation_kwargs,
             )
             self._last_loaded_step = -1  # tag to avoid useless loading during grad accumulation
+            self.vllm_rollout_micro_batch_size = args.vllm_rollout_micro_batch_size
+            self.vllm_rollout_kv_budget_utilization = args.vllm_rollout_kv_budget_utilization
             # The importance sampling correction needs logprobs after temperature scaling and logit processing.
             if (
                 self.vllm_mode == "server"
@@ -2238,6 +2240,88 @@ class GRPOTrainer(_BaseTrainer):
 
         return tool_mask, completions, completion_ids, logprobs, tool_call_count, tool_failure_count, tool_images
 
+    def _get_vllm_kv_cache_slots(self) -> int | None:
+        """Return total allocated vLLM KV cache token slots in colocated mode, if available."""
+        if not (self.use_vllm and self.vllm_mode == "colocate"):
+            return None
+        llm = getattr(self.vllm_generation, "llm", None)
+        llm_engine = getattr(llm, "llm_engine", None)
+        vllm_config = getattr(llm_engine, "vllm_config", None)
+        cache_config = getattr(vllm_config, "cache_config", None)
+        num_gpu_blocks = getattr(cache_config, "num_gpu_blocks", None)
+        block_size = getattr(cache_config, "block_size", None)
+        if (
+            isinstance(num_gpu_blocks, int)
+            and not isinstance(num_gpu_blocks, bool)
+            and isinstance(block_size, int)
+            and not isinstance(block_size, bool)
+            and num_gpu_blocks > 0
+            and block_size > 0
+        ):
+            return num_gpu_blocks * block_size
+        return None
+
+    def _resolve_rollout_micro_batch_size(self, prompt_ids: list[list[int]], num_generations: int) -> int:
+        """Choose the concurrent trajectory micro-batch size for a multi-turn colocated vLLM rollout."""
+        batch_size = len(prompt_ids)
+        if not (
+            self.use_vllm
+            and self.vllm_mode == "colocate"
+            and self.tools
+            and self.rollout_func is None
+            and batch_size > 1
+        ):
+            return batch_size
+
+        setting = getattr(self, "vllm_rollout_micro_batch_size", None)
+        if setting is None:
+            return batch_size
+        if isinstance(setting, int):
+            return max(1, min(batch_size, setting))
+
+        # KV-budget-aware auto sizing: keep concurrent trajectories within the allocated KV pool.
+        kv_slots = self._get_vllm_kv_cache_slots()
+        if kv_slots is None:
+            return batch_size
+        max_prompt_len = max((len(ids) for ids in prompt_ids), default=0)
+        est_seq_len = max(1, max_prompt_len + self.max_completion_length)
+        model_config = getattr(getattr(self.vllm_generation.llm, "llm_engine", None), "model_config", None)
+        max_model_len = getattr(model_config, "max_model_len", None)
+        if isinstance(max_model_len, int) and not isinstance(max_model_len, bool) and max_model_len > 0:
+            est_seq_len = min(est_seq_len, max_model_len)
+
+        budget_slots = int(kv_slots * self.vllm_rollout_kv_budget_utilization)
+        max_concurrent = max(1, budget_slots // est_seq_len)
+        if max_concurrent >= batch_size:
+            return batch_size
+        if num_generations > 1 and max_concurrent >= num_generations:
+            return (max_concurrent // num_generations) * num_generations
+        if num_generations > 1:
+            divisors = [d for d in range(max_concurrent, 0, -1) if num_generations % d == 0]
+            if divisors:
+                return divisors[0]
+        return max(1, min(batch_size, max_concurrent))
+
+    def _decode_completions(self, prompts: list, prompt_ids: list[list[int]], completion_ids: list[list[int]]):
+        # Decode completions. It's important to use `parse_response` when possible, because it handles tool calls.
+        if is_conversational({"prompt": prompts[0]}):
+            if Version(transformers.__version__) >= Version("5.0.0") and (  # parse_response added in v5
+                getattr(self._tokenizer, "response_template", None) is not None  # new-style
+                or getattr(self._tokenizer, "response_schema", None) is not None  # old-style
+            ):
+                # Parse each completion with the tools its prompt was rendered with
+                if self.environment_factories is not None:
+                    per_prompt_tools = [self._env_tools[name] for name in self._batch_environments]
+                else:
+                    per_prompt_tools = [self.tools] * len(prompts)
+                return [
+                    [parse_response(self._tokenizer, ids, prefix=prompt_ids[i], tools=per_prompt_tools[i])]
+                    for i, ids in enumerate(completion_ids)
+                ]
+            contents = self.processing_class.batch_decode(completion_ids, skip_special_tokens=True)
+            return [[{"role": "assistant", "content": content}] for content in contents]
+        return self.processing_class.batch_decode(completion_ids, skip_special_tokens=True)
+
     def _generate(self, prompts: list):
         device = self.accelerator.device
         mode = "train" if self.model.training else "eval"
@@ -2248,6 +2332,7 @@ class GRPOTrainer(_BaseTrainer):
         if self.use_vllm:
             self.vllm_generation.reset_prefix_cache_stats()
 
+        resolved_micro_batch_size = None
         if self.rollout_func is not None:
             # Keep vLLM weights in sync for custom rollouts that rely on vLLM utilities.
             if self.use_vllm and self.state.global_step != self._last_loaded_step:
@@ -2268,59 +2353,119 @@ class GRPOTrainer(_BaseTrainer):
             prompt_ids, completion_ids, logprobs = output["prompt_ids"], output["completion_ids"], output["logprobs"]
             images = None
             multimodal_fields = {}
+            completions = self._decode_completions(prompts, prompt_ids, completion_ids)
+            tool_images = []
+            if self.tools:
+                (
+                    tool_mask,
+                    completions,
+                    completion_ids,
+                    logprobs,
+                    tool_call_count,
+                    tool_failure_count,
+                    tool_images,
+                ) = self._tool_call_loop(
+                    prompts, prompt_ids, completion_ids, completions, logprobs, images, multimodal_fields
+                )
+            else:
+                # Support custom env_mask from rollout_func (e.g., for environment feedback masking)
+                # Internally treated as tool_mask - marks model tokens (1) vs external tokens (0)
+                tool_mask = extra_fields.pop("env_mask", None)
         else:
             prompt_ids, images, multimodal_fields = self._tokenize_prompts(prompts)
             num_generations = self.num_generations if mode == "train" else self.num_generations_eval
-            completion_ids, logprobs = self._generate_single_turn(
-                prompt_ids, images, multimodal_fields, num_generations
-            )
             extra_fields = {}
-
-        # Decode completions. It's important to use `parse_response` when possible, because it handles tool calls.
-        if is_conversational({"prompt": prompts[0]}):
-            if Version(transformers.__version__) >= Version("5.0.0") and (  # parse_response added in v5
-                getattr(self._tokenizer, "response_template", None) is not None  # new-style
-                or getattr(self._tokenizer, "response_schema", None) is not None  # old-style
-            ):
-                # Parse each completion with the tools its prompt was rendered with
-                if self.environment_factories is not None:
-                    per_prompt_tools = [self._env_tools[name] for name in self._batch_environments]
-                else:
-                    per_prompt_tools = [self.tools] * len(prompts)
-                completions = [
-                    [parse_response(self._tokenizer, ids, prefix=prompt_ids[i], tools=per_prompt_tools[i])]
-                    for i, ids in enumerate(completion_ids)
-                ]
-            else:
-                contents = self.processing_class.batch_decode(completion_ids, skip_special_tokens=True)
-                completions = [[{"role": "assistant", "content": content}] for content in contents]
-        else:
-            completions = self.processing_class.batch_decode(completion_ids, skip_special_tokens=True)
-
-        # Extract tool calls from the completions and (possibly) execute them
-        tool_images = []
-        if self.tools:
-            (
-                tool_mask,
-                completions,
-                completion_ids,
-                logprobs,
-                tool_call_count,
-                tool_failure_count,
-                tool_images,
-            ) = self._tool_call_loop(
-                prompts, prompt_ids, completion_ids, completions, logprobs, images, multimodal_fields
+            micro_batch_size = (
+                self._resolve_rollout_micro_batch_size(prompt_ids, num_generations)
+                if not multimodal_fields
+                else len(prompts)
             )
-            # Merge tool response images into the images list for the forward pass
-            if any(imgs for imgs in tool_images):
-                if images is None:
-                    images = [imgs if imgs else None for imgs in tool_images]
+            if self.use_vllm and getattr(self, "vllm_rollout_micro_batch_size", None) is not None:
+                resolved_micro_batch_size = micro_batch_size
+
+            if self.tools and micro_batch_size < len(prompts):
+                # Depth-first KV-aware micro-batching: finish all tool turns for each micro-batch before starting
+                # the next, bounding peak concurrent KV cache demand while keeping one weight sync and one sleep.
+                orig_sync_dicts = self._sync_tool_dicts
+                orig_async_dicts = self._async_tool_dicts
+                orig_batch_envs = getattr(self, "_batch_environments", None)
+                tool_mask = []
+                completions = []
+                completion_ids = []
+                logprobs_parts = []
+                tool_images = []
+                tool_call_count = 0
+                tool_failure_count = 0
+                try:
+                    for start in range(0, len(prompts), micro_batch_size):
+                        end = min(start + micro_batch_size, len(prompts))
+                        self._sync_tool_dicts = orig_sync_dicts[start:end]
+                        self._async_tool_dicts = orig_async_dicts[start:end]
+                        if orig_batch_envs is not None:
+                            self._batch_environments = orig_batch_envs[start:end]
+
+                        mb_prompts = prompts[start:end]
+                        mb_prompt_ids = prompt_ids[start:end]
+                        mb_images = images[start:end] if images is not None else None
+                        mb_completion_ids, mb_logprobs = self._generate_single_turn(
+                            mb_prompt_ids, mb_images, {}, num_generations
+                        )
+                        mb_completions = self._decode_completions(mb_prompts, mb_prompt_ids, mb_completion_ids)
+                        (
+                            mb_tool_mask,
+                            mb_completions,
+                            mb_completion_ids,
+                            mb_logprobs,
+                            mb_tool_calls,
+                            mb_tool_failures,
+                            mb_tool_images,
+                        ) = self._tool_call_loop(
+                            mb_prompts, mb_prompt_ids, mb_completion_ids, mb_completions, mb_logprobs, mb_images, {}
+                        )
+                        tool_mask.extend(mb_tool_mask)
+                        completions.extend(mb_completions)
+                        completion_ids.extend(mb_completion_ids)
+                        logprobs_parts.append(mb_logprobs)
+                        tool_images.extend(mb_tool_images)
+                        tool_call_count += mb_tool_calls
+                        tool_failure_count += mb_tool_failures
+                finally:
+                    self._sync_tool_dicts = orig_sync_dicts
+                    self._async_tool_dicts = orig_async_dicts
+                    if orig_batch_envs is not None:
+                        self._batch_environments = orig_batch_envs
+                logprobs = (
+                    None
+                    if any(part is None for part in logprobs_parts)
+                    else [lp for part in logprobs_parts for lp in part]
+                )
+            else:
+                completion_ids, logprobs = self._generate_single_turn(
+                    prompt_ids, images, multimodal_fields, num_generations
+                )
+                completions = self._decode_completions(prompts, prompt_ids, completion_ids)
+                tool_images = []
+                if self.tools:
+                    (
+                        tool_mask,
+                        completions,
+                        completion_ids,
+                        logprobs,
+                        tool_call_count,
+                        tool_failure_count,
+                        tool_images,
+                    ) = self._tool_call_loop(
+                        prompts, prompt_ids, completion_ids, completions, logprobs, images, multimodal_fields
+                    )
                 else:
-                    images = [(existing or []) + new for existing, new in zip(images, tool_images, strict=True)]
-        else:
-            # Support custom env_mask from rollout_func (e.g., for environment feedback masking)
-            # Internally treated as tool_mask - marks model tokens (1) vs external tokens (0)
-            tool_mask = extra_fields.pop("env_mask", None)
+                    tool_mask = None
+
+        # Merge tool response images into the images list for the forward pass
+        if self.tools and any(imgs for imgs in tool_images):
+            if images is None:
+                images = [imgs if imgs else None for imgs in tool_images]
+            else:
+                images = [(existing or []) + new for existing, new in zip(images, tool_images, strict=True)]
 
         # Get completion length per sequence, used for logging
         prompt_lengths = torch.tensor([len(ids) for ids in prompt_ids], device=device)
@@ -2393,6 +2538,8 @@ class GRPOTrainer(_BaseTrainer):
                 self._metrics[mode]["vllm/prefix_cache_followup_hit_rate"].append(
                     agg_followup_cached_tokens / agg_followup_prompt_tokens
                 )
+            if resolved_micro_batch_size is not None:
+                self._metrics[mode]["vllm/rollout_micro_batch_size"].append(float(resolved_micro_batch_size))
 
         return prompt_ids, completion_ids, tool_mask, completions, logprobs, extra_fields, images, tool_images
 
