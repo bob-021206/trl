@@ -1188,6 +1188,8 @@ class GRPOTrainer(_BaseTrainer):
             self._last_loaded_step = -1  # tag to avoid useless loading during grad accumulation
             self.vllm_rollout_micro_batch_size = args.vllm_rollout_micro_batch_size
             self.vllm_rollout_kv_budget_utilization = args.vllm_rollout_kv_budget_utilization
+            self.vllm_rollout_eviction_threshold = args.vllm_rollout_eviction_threshold
+            self._adaptive_rollout_micro_batch_size: int | None = None
             # The importance sampling correction needs logprobs after temperature scaling and logit processing.
             if (
                 self.vllm_mode == "server"
@@ -2240,8 +2242,8 @@ class GRPOTrainer(_BaseTrainer):
 
         return tool_mask, completions, completion_ids, logprobs, tool_call_count, tool_failure_count, tool_images
 
-    def _get_vllm_kv_cache_slots(self) -> int | None:
-        """Return total allocated vLLM KV cache token slots in colocated mode, if available."""
+    def _get_vllm_kv_cache_blocks(self) -> int | None:
+        """Return total allocated vLLM KV cache blocks in colocated mode, if available."""
         if not (self.use_vllm and self.vllm_mode == "colocate"):
             return None
         llm = getattr(self.vllm_generation, "llm", None)
@@ -2249,15 +2251,18 @@ class GRPOTrainer(_BaseTrainer):
         vllm_config = getattr(llm_engine, "vllm_config", None)
         cache_config = getattr(vllm_config, "cache_config", None)
         num_gpu_blocks = getattr(cache_config, "num_gpu_blocks", None)
+        if isinstance(num_gpu_blocks, int) and not isinstance(num_gpu_blocks, bool) and num_gpu_blocks > 0:
+            return num_gpu_blocks
+        return None
+
+    def _get_vllm_kv_cache_slots(self) -> int | None:
+        """Return total allocated vLLM KV cache token slots in colocated mode, if available."""
+        num_gpu_blocks = self._get_vllm_kv_cache_blocks()
+        if num_gpu_blocks is None:
+            return None
+        cache_config = self.vllm_generation.llm.llm_engine.vllm_config.cache_config
         block_size = getattr(cache_config, "block_size", None)
-        if (
-            isinstance(num_gpu_blocks, int)
-            and not isinstance(num_gpu_blocks, bool)
-            and isinstance(block_size, int)
-            and not isinstance(block_size, bool)
-            and num_gpu_blocks > 0
-            and block_size > 0
-        ):
+        if isinstance(block_size, int) and not isinstance(block_size, bool) and block_size > 0:
             return num_gpu_blocks * block_size
         return None
 
@@ -2278,8 +2283,12 @@ class GRPOTrainer(_BaseTrainer):
             return batch_size
         if isinstance(setting, int):
             return max(1, min(batch_size, setting))
+        if setting == "adaptive":
+            if self._adaptive_rollout_micro_batch_size is None:
+                self._adaptive_rollout_micro_batch_size = batch_size
+            return max(1, min(batch_size, self._adaptive_rollout_micro_batch_size))
 
-        # KV-budget-aware auto sizing: keep concurrent trajectories within the allocated KV pool.
+        # Static KV-budget-aware sizing ("auto"): estimate worst-case concurrent slots from KV pool size.
         kv_slots = self._get_vllm_kv_cache_slots()
         if kv_slots is None:
             return batch_size
@@ -2301,6 +2310,31 @@ class GRPOTrainer(_BaseTrainer):
             if divisors:
                 return divisors[0]
         return max(1, min(batch_size, max_concurrent))
+
+    def _update_adaptive_rollout_micro_batch_size(
+        self, current_m: int, num_generations: int, evictions: int, preemptions: int
+    ) -> int:
+        """Update adaptive rollout micro-batch size from observed per-rollout KV eviction/preemption telemetry."""
+        gpu_blocks = self._get_vllm_kv_cache_blocks()
+        eviction_threshold = getattr(self, "vllm_rollout_eviction_threshold", 0.25)
+        eviction_limit = int(gpu_blocks * eviction_threshold) if gpu_blocks is not None else None
+        congested = preemptions > 0 or (eviction_limit is not None and evictions > eviction_limit and evictions > 0)
+
+        if congested and current_m > 1:
+            target = max(1, current_m // 2)
+            if num_generations > 1 and target >= num_generations:
+                next_m = (target // num_generations) * num_generations
+            elif num_generations > 1:
+                divisors = [d for d in range(target, 0, -1) if num_generations % d == 0]
+                next_m = divisors[0] if divisors else target
+            else:
+                next_m = target
+            next_m = max(1, min(current_m - 1, next_m))
+        else:
+            next_m = current_m
+
+        self._adaptive_rollout_micro_batch_size = next_m
+        return next_m
 
     def _decode_completions(self, prompts: list, prompt_ids: list[list[int]], completion_ids: list[list[int]]):
         # Decode completions. It's important to use `parse_response` when possible, because it handles tool calls.
@@ -2333,6 +2367,7 @@ class GRPOTrainer(_BaseTrainer):
             self.vllm_generation.reset_prefix_cache_stats()
 
         resolved_micro_batch_size = None
+        resolved_num_generations = self.num_generations if mode == "train" else self.num_generations_eval
         if self.rollout_func is not None:
             # Keep vLLM weights in sync for custom rollouts that rely on vLLM utilities.
             if self.use_vllm and self.state.global_step != self._last_loaded_step:
@@ -2523,14 +2558,24 @@ class GRPOTrainer(_BaseTrainer):
                     cache_stats["cached_tokens"],
                     cache_stats["followup_prompt_tokens"],
                     cache_stats["followup_cached_tokens"],
+                    cache_stats.get("evictions", 0),
+                    cache_stats.get("preemptions", 0),
                 ],
                 device=device,
                 dtype=torch.long,
             )
-            agg_cache_totals = self.accelerator.gather(cache_totals).view(-1, 4).sum(dim=0)
-            agg_prompt_tokens_vllm, agg_cached_tokens, agg_followup_prompt_tokens, agg_followup_cached_tokens = (
-                agg_cache_totals.tolist()
-            )
+            gathered_cache = self.accelerator.gather(cache_totals).view(-1, 6)
+            (
+                agg_prompt_tokens_vllm,
+                agg_cached_tokens,
+                agg_followup_prompt_tokens,
+                agg_followup_cached_tokens,
+                agg_evictions,
+                agg_preemptions,
+            ) = gathered_cache.sum(dim=0).tolist()
+            max_evictions = int(gathered_cache[:, 4].max().item())
+            max_preemptions = int(gathered_cache[:, 5].max().item())
+
             if agg_prompt_tokens_vllm > 0:
                 self._metrics[mode]["vllm/prefix_cache_hit_rate"].append(agg_cached_tokens / agg_prompt_tokens_vllm)
                 self._metrics[mode]["vllm/prefix_cache_cached_tokens"].append(float(agg_cached_tokens))
@@ -2538,8 +2583,19 @@ class GRPOTrainer(_BaseTrainer):
                 self._metrics[mode]["vllm/prefix_cache_followup_hit_rate"].append(
                     agg_followup_cached_tokens / agg_followup_prompt_tokens
                 )
+            if (
+                getattr(self.vllm_generation, "_kv_pressure_hooks_attached", False)
+                or agg_evictions > 0
+                or agg_preemptions > 0
+            ):
+                self._metrics[mode]["vllm/kv_evictions"].append(float(agg_evictions))
+                self._metrics[mode]["vllm/kv_preemptions"].append(float(agg_preemptions))
             if resolved_micro_batch_size is not None:
                 self._metrics[mode]["vllm/rollout_micro_batch_size"].append(float(resolved_micro_batch_size))
+                if mode == "train" and self.tools and getattr(self, "vllm_rollout_micro_batch_size", None) == "adaptive":
+                    self._update_adaptive_rollout_micro_batch_size(
+                        resolved_micro_batch_size, resolved_num_generations, max_evictions, max_preemptions
+                    )
 
         return prompt_ids, completion_ids, tool_mask, completions, logprobs, extra_fields, images, tool_images
 

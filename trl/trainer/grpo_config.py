@@ -171,16 +171,20 @@ class GRPOConfig(_BaseConfig):
             default is used. Set to `True` to explicitly reuse shared KV cache prefixes across multi-turn rollout
             turns, or `False` to disable prefix caching. This setting only applies when `vllm_mode` is set to
             `"colocate"`.
-        vllm_rollout_micro_batch_size (`int`, `"auto"`, or `None`, *optional*):
+        vllm_rollout_micro_batch_size (`int`, `"auto"`, `"adaptive"`, or `None`, *optional*):
             Maximum number of trajectories to run concurrently through a multi-turn tool rollout when using colocated
             vLLM. When `None` (default), the full generation batch runs concurrently. Setting a positive integer runs
             sequential depth-first micro-batches so each micro-batch completes all tool turns before the next starts,
-            bounding concurrent KV cache demand. Setting `"auto"` chooses the largest safe micro-batch size from
-            vLLM's allocated KV cache capacity and `vllm_rollout_kv_budget_utilization` (falling back to full batch
-            when the KV pool is large enough).
+            bounding concurrent KV cache demand. Setting `"auto"` chooses a static micro-batch size from vLLM's
+            allocated KV cache capacity and `vllm_rollout_kv_budget_utilization`. Setting `"adaptive"` starts at full
+            batch (zero overhead under high intra-group prefix sharing) and uses live vLLM KV eviction and preemption
+            telemetry to step down the micro-batch size only when actual KV thrashing occurs.
         vllm_rollout_kv_budget_utilization (`float`, *optional*, defaults to `0.85`):
             Target fraction of vLLM's KV token slots used to size concurrent trajectories when
             `vllm_rollout_micro_batch_size="auto"`. Must be in `(0, 1]`.
+        vllm_rollout_eviction_threshold (`float`, *optional*, defaults to `0.25`):
+            Fraction of vLLM's allocated KV blocks whose eviction within a single rollout triggers an adaptive
+            micro-batch step-down when `vllm_rollout_micro_batch_size="adaptive"`. Must be nonnegative.
 
         > Parameters that control the training
 
@@ -701,7 +705,8 @@ class GRPOConfig(_BaseConfig):
         default=None,
         metadata={
             "help": "Maximum number of trajectories run concurrently through a multi-turn tool rollout in colocated "
-            "vLLM mode (`None` = full batch, positive integer = fixed micro-batch, `'auto'` = KV-budget-aware sizing)."
+            "vLLM mode (`None` = full batch, positive integer = fixed micro-batch, `'auto'` = static KV-budget "
+            "sizing, `'adaptive'` = closed-loop eviction/preemption-driven adaptive micro-batching)."
         },
     )
     vllm_rollout_kv_budget_utilization: float = field(
@@ -709,6 +714,13 @@ class GRPOConfig(_BaseConfig):
         metadata={
             "help": "Fraction of vLLM KV token slots targeted when `vllm_rollout_micro_batch_size='auto'`. Must be "
             "in `(0, 1]`."
+        },
+    )
+    vllm_rollout_eviction_threshold: float = field(
+        default=0.25,
+        metadata={
+            "help": "Fraction of vLLM KV blocks whose eviction in one rollout triggers adaptive step-down when "
+            "`vllm_rollout_micro_batch_size='adaptive'`. Must be >= 0."
         },
     )
 
@@ -1207,9 +1219,9 @@ class GRPOConfig(_BaseConfig):
 
         if self.vllm_rollout_micro_batch_size is not None:
             if isinstance(self.vllm_rollout_micro_batch_size, str):
-                if self.vllm_rollout_micro_batch_size != "auto":
+                if self.vllm_rollout_micro_batch_size not in ("auto", "adaptive"):
                     raise ValueError(
-                        "vllm_rollout_micro_batch_size must be None, 'auto', or a positive integer, got "
+                        "vllm_rollout_micro_batch_size must be None, 'auto', 'adaptive', or a positive integer, got "
                         f"{self.vllm_rollout_micro_batch_size!r}."
                     )
             elif (
@@ -1218,7 +1230,7 @@ class GRPOConfig(_BaseConfig):
                 or self.vllm_rollout_micro_batch_size < 1
             ):
                 raise ValueError(
-                    "vllm_rollout_micro_batch_size must be None, 'auto', or a positive integer, got "
+                    "vllm_rollout_micro_batch_size must be None, 'auto', 'adaptive', or a positive integer, got "
                     f"{self.vllm_rollout_micro_batch_size!r}."
                 )
 
@@ -1226,4 +1238,9 @@ class GRPOConfig(_BaseConfig):
             raise ValueError(
                 "vllm_rollout_kv_budget_utilization must be in (0, 1], got "
                 f"{self.vllm_rollout_kv_budget_utilization}."
+            )
+
+        if self.vllm_rollout_eviction_threshold < 0.0:
+            raise ValueError(
+                f"vllm_rollout_eviction_threshold must be nonnegative, got {self.vllm_rollout_eviction_threshold}."
             )

@@ -14,10 +14,12 @@
 
 """vLLM-based generation backend for TRL trainers."""
 
+import inspect
 import logging
 import math
 import os
 from contextlib import nullcontext
+from functools import wraps
 from typing import TYPE_CHECKING
 
 import torch
@@ -292,6 +294,9 @@ class VLLMGeneration:
         # Tensor names, dtypes and shapes streamed to the server on each weight sync. Collected on the first sync, as
         # it requires gathering the parameters, and constant afterwards.
         self._weight_metadata = None
+        self._kv_evictions_total = 0
+        self._kv_preemptions_total = 0
+        self._kv_pressure_hooks_attached = False
         self.reset_prefix_cache_stats()
 
         self._init_vllm()
@@ -375,6 +380,7 @@ class VLLMGeneration:
             if self.enable_prefix_caching is not None:
                 llm_kwargs["enable_prefix_caching"] = self.enable_prefix_caching
             self.llm = LLM(**llm_kwargs)
+            self._attach_kv_pressure_hooks()
             if self.enable_sleep_mode:
                 self.llm.sleep(level=2)
             # Sleep level 2 discards the weights; track it so that generate() knows it must re-push them
@@ -768,13 +774,47 @@ class VLLMGeneration:
 
         return prompt_ids, completion_ids, logprobs, logprob_token_ids
 
+    def _attach_kv_pressure_hooks(self):
+        """Attach lightweight counters to the colocated vLLM V1 scheduler and block pool when available."""
+        if self._kv_pressure_hooks_attached or self.mode != "colocate":
+            return
+        llm_engine = getattr(self.llm, "llm_engine", None)
+        engine_core = getattr(getattr(llm_engine, "engine_core", None), "engine_core", None)
+        scheduler = getattr(engine_core, "scheduler", None)
+        pool = getattr(getattr(scheduler, "kv_cache_manager", None), "block_pool", None)
+        orig_evict = getattr(pool, "_maybe_evict_cached_block", None)
+        orig_preempt = getattr(scheduler, "_preempt_request", None)
+        if not (
+            (inspect.ismethod(orig_evict) or inspect.isfunction(orig_evict))
+            and (inspect.ismethod(orig_preempt) or inspect.isfunction(orig_preempt))
+        ):
+            return
+
+        @wraps(orig_evict)
+        def tracked_evict(*args, **kwargs):
+            evicted = orig_evict(*args, **kwargs)
+            self._kv_evictions_total += int(evicted)
+            return evicted
+
+        @wraps(orig_preempt)
+        def tracked_preempt(*args, **kwargs):
+            result = orig_preempt(*args, **kwargs)
+            self._kv_preemptions_total += 1
+            return result
+
+        pool._maybe_evict_cached_block = tracked_evict
+        scheduler._preempt_request = tracked_preempt
+        self._kv_pressure_hooks_attached = True
+
     def reset_prefix_cache_stats(self):
-        """Reset prefix cache hit statistics accumulated across generation turns."""
+        """Reset prefix cache hit and KV pressure statistics accumulated across generation turns."""
         self._prefix_cache_prompt_tokens = 0
         self._prefix_cache_cached_tokens = 0
         self._prefix_cache_followup_prompt_tokens = 0
         self._prefix_cache_followup_cached_tokens = 0
         self._prefix_cache_turns = 0
+        self._rollout_evictions_start = self._kv_evictions_total
+        self._rollout_preemptions_start = self._kv_preemptions_total
 
     def _record_prefix_cache_stats(self, outputs):
         turn_prompt_tokens = 0
@@ -813,6 +853,8 @@ class VLLMGeneration:
                 else None
             ),
             "turns": self._prefix_cache_turns,
+            "evictions": self._kv_evictions_total - self._rollout_evictions_start,
+            "preemptions": self._kv_preemptions_total - self._rollout_preemptions_start,
         }
 
     def sleep(self):

@@ -233,6 +233,68 @@ class TestVLLMPrefixCaching(unittest.TestCase):
         for bad_util in (0.0, -0.1, 1.5):
             with self.subTest(bad_util=bad_util), self.assertRaises(ValueError):
                 GRPOConfig(output_dir=self.tmp_dir, vllm_rollout_kv_budget_utilization=bad_util)
+        with self.assertRaises(ValueError):
+            GRPOConfig(output_dir=self.tmp_dir, vllm_rollout_eviction_threshold=-0.1)
+
+    def test_vllm_kv_pressure_telemetry_and_adaptive_controller(self):
+        class FakeBlockPool:
+            def _maybe_evict_cached_block(self, should_evict=True):
+                return bool(should_evict)
+
+        class FakeScheduler:
+            def __init__(self):
+                self.kv_cache_manager = SimpleNamespace(block_pool=FakeBlockPool())
+
+            def _preempt_request(self, req_id):
+                return req_id
+
+        fake_scheduler = FakeScheduler()
+        llm_class = MagicMock()
+        llm = llm_class.return_value
+        llm.llm_engine.engine_core.engine_core.scheduler = fake_scheduler
+        llm.llm_engine.vllm_config.cache_config = SimpleNamespace(num_gpu_blocks=1000, block_size=16)
+
+        trainer = self._make_trainer(
+            llm_class,
+            vllm_rollout_micro_batch_size="adaptive",
+            vllm_rollout_eviction_threshold=0.25,
+        )
+        trainer.tools = [lambda x: x]
+
+        # 1) Telemetry hooks count evictions and preemptions cleanly per rollout.
+        self.assertTrue(trainer.vllm_generation._kv_pressure_hooks_attached)
+        trainer.vllm_generation.reset_prefix_cache_stats()
+        fake_scheduler.kv_cache_manager.block_pool._maybe_evict_cached_block(True)
+        fake_scheduler.kv_cache_manager.block_pool._maybe_evict_cached_block(False)
+        fake_scheduler.kv_cache_manager.block_pool._maybe_evict_cached_block(True)
+        fake_scheduler._preempt_request("req-1")
+        stats = trainer.vllm_generation.get_prefix_cache_stats()
+        self.assertEqual(stats["evictions"], 2)
+        self.assertEqual(stats["preemptions"], 1)
+
+        trainer.vllm_generation.reset_prefix_cache_stats()
+        stats_after_reset = trainer.vllm_generation.get_prefix_cache_stats()
+        self.assertEqual(stats_after_reset["evictions"], 0)
+        self.assertEqual(stats_after_reset["preemptions"], 0)
+
+        # 2) Uncongested regime (high sharing): starts at full batch 16 and stays at 16 (zero slowdown).
+        prompts_16 = [[3] * 10 for _ in range(16)]
+        m0 = trainer._resolve_rollout_micro_batch_size(prompts_16, num_generations=8)
+        self.assertEqual(m0, 16)
+        m1 = trainer._update_adaptive_rollout_micro_batch_size(m0, num_generations=8, evictions=0, preemptions=0)
+        self.assertEqual(m1, 16)
+
+        # 3) Overflow regime (B=16, G=2): preemption drops 16 -> 8, heavy eviction drops 8 -> 4, then holds at 4.
+        trainer._adaptive_rollout_micro_batch_size = None
+        m = trainer._resolve_rollout_micro_batch_size(prompts_16, num_generations=2)
+        self.assertEqual(m, 16)
+        m = trainer._update_adaptive_rollout_micro_batch_size(m, num_generations=2, evictions=100, preemptions=3)
+        self.assertEqual(m, 8)
+        m = trainer._update_adaptive_rollout_micro_batch_size(m, num_generations=2, evictions=400, preemptions=0)
+        self.assertEqual(m, 4)
+        m = trainer._update_adaptive_rollout_micro_batch_size(m, num_generations=2, evictions=50, preemptions=0)
+        self.assertEqual(m, 4)
+        self.assertEqual(trainer._resolve_rollout_micro_batch_size(prompts_16, num_generations=2), 4)
 
     def test_auto_rollout_micro_batch_sizing(self):
         llm_class = MagicMock()

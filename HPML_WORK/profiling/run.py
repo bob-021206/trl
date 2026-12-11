@@ -47,6 +47,7 @@ DEFAULTS = dict(
     vllm_kv_cache_blocks=None,
     vllm_rollout_micro_batch_size=None,
     vllm_rollout_kv_budget_utilization=0.85,
+    vllm_rollout_eviction_threshold=0.25,
     count_cache_pressure=False,
 )
 
@@ -125,10 +126,12 @@ def validate_config(config):
     if blocks is not None and (type(blocks) is not int or blocks < 1):
         raise ValueError("The vLLM KV cache block override must be a positive integer")
     mb = config["vllm_rollout_micro_batch_size"]
-    if mb is not None and mb != "auto" and (type(mb) is not int or mb < 1):
-        raise ValueError("vllm_rollout_micro_batch_size must be None, 'auto', or a positive integer")
+    if mb is not None and mb not in ("auto", "adaptive") and (type(mb) is not int or mb < 1):
+        raise ValueError("vllm_rollout_micro_batch_size must be None, 'auto', 'adaptive', or a positive integer")
     if not (0 < config["vllm_rollout_kv_budget_utilization"] <= 1):
         raise ValueError("vllm_rollout_kv_budget_utilization must be in (0, 1]")
+    if config["vllm_rollout_eviction_threshold"] < 0:
+        raise ValueError("vllm_rollout_eviction_threshold must be nonnegative")
     if config["temperature"] <= 0:
         raise ValueError("Training temperature must be positive")
     if Path(config["cell"]).parent.name not in ("w1", "w2", "w3"):
@@ -146,11 +149,11 @@ def validate_config(config):
 
 
 def _parse_micro_batch_size(value):
-    if value == "auto":
-        return "auto"
+    if value in ("auto", "adaptive"):
+        return value
     parsed = int(value)
     if parsed < 1:
-        raise argparse.ArgumentTypeError("vllm-rollout-micro-batch-size must be 'auto' or a positive integer")
+        raise argparse.ArgumentTypeError("vllm-rollout-micro-batch-size must be 'auto', 'adaptive', or a positive int")
     return parsed
 
 
@@ -191,6 +194,7 @@ def parse_args(argv=None):
         "learning-rate",
         "vllm-gpu-memory-utilization",
         "vllm-rollout-kv-budget-utilization",
+        "vllm-rollout-eviction-threshold",
         "followed-weight",
         "temperature",
     ):
@@ -352,6 +356,10 @@ def run_experiment(config, output):
             grpo_prefix_caching_kwargs["vllm_rollout_kv_budget_utilization"] = config[
                 "vllm_rollout_kv_budget_utilization"
             ]
+            if "vllm_rollout_eviction_threshold" in grpo_fields:
+                grpo_prefix_caching_kwargs["vllm_rollout_eviction_threshold"] = config[
+                    "vllm_rollout_eviction_threshold"
+                ]
 
         with patch.object(backend, "LLM", configured_llm):
             trainer = GRPOTrainer(
