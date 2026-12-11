@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from functools import wraps
+from unittest.mock import patch
 
 
 def validate_lifecycle(generation, variant):
@@ -12,6 +13,34 @@ def validate_lifecycle(generation, variant):
             f"Variant {variant!r} does not match the source lifecycle. "
             "Use affected source for baseline; integrate Binyan's patch for awake/awake_cache."
         )
+
+
+@contextmanager
+def count_cache_pressure(engine):
+    """Count actual prefix-block removals and request preemptions on the colocated V1 engine."""
+    scheduler = engine.llm_engine.engine_core.engine_core.scheduler
+    pool = scheduler.kv_cache_manager.block_pool
+    counts = {"evictions": 0, "preemptions": 0}
+    evict_block = pool._maybe_evict_cached_block
+    preempt_request = scheduler._preempt_request
+
+    @wraps(evict_block)
+    def count_eviction(*args, **kwargs):
+        evicted = evict_block(*args, **kwargs)
+        counts["evictions"] += int(evicted)
+        return evicted
+
+    @wraps(preempt_request)
+    def count_preemption(*args, **kwargs):
+        result = preempt_request(*args, **kwargs)
+        counts["preemptions"] += 1
+        return result
+
+    with (
+        patch.object(pool, "_maybe_evict_cached_block", count_eviction),
+        patch.object(scheduler, "_preempt_request", count_preemption),
+    ):
+        yield counts
 
 
 @contextmanager
@@ -71,13 +100,19 @@ def instrument(trainer, recorder):
         def generation_output(result):
             return {"generated_tokens": sum(map(len, result[1]))}
 
+        def engine_output(outputs):
+            return {
+                "prompt_tokens_by_request": [len(output.prompt_token_ids) for output in outputs],
+                "cached_tokens_by_request": [output.num_cached_tokens for output in outputs],
+            }
+
         generation = trainer.vllm_generation
         hook(generation, "generate", "generation_turn", generation_input, generation_output)
         hook(generation, "sync_weights", "sync_weights")
-        hook(generation.llm, "generate", "engine_generate")
+        hook(generation.llm, "generate", "engine_generate", after=engine_output)
         hook(generation.llm, "sleep", "engine_sleep", lambda a, k: {"level": k.get("level", a[0] if a else None)})
         hook(generation.llm, "wake_up", "engine_wake", lambda a, k: {"tags": k.get("tags")})
-        hook(generation.llm, "reset_prefix_cache", "cache_reset")
+        hook(generation.llm, "reset_prefix_cache", "cache_reset", after=lambda result: {"succeeded": result})
         yield
     finally:
         for obj, attr, original, had_instance_attr in reversed(restored):

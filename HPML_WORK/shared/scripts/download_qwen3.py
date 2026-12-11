@@ -34,7 +34,9 @@ def main():
     print(f"Model: {MODEL_ID}")
     print(f"Revision: {MODEL_REVISION}")
     resolved_dir = Path(model_dir).resolve()
-    display_dir = resolved_dir.relative_to(repo_root).as_posix() if resolved_dir.is_relative_to(repo_root) else str(resolved_dir)
+    display_dir = (
+        resolved_dir.relative_to(repo_root).as_posix() if resolved_dir.is_relative_to(repo_root) else str(resolved_dir)
+    )
     print(f"Downloaded to: {display_dir}")
     print(f"Weight files: {len(weight_files)}")
 
