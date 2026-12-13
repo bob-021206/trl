@@ -2,14 +2,20 @@
 
 import argparse
 from pathlib import Path
+from typing import NamedTuple
 
 from .instrumentation import instrument
 from .recorder import Recorder, write_json
 
 
+class FakeRequestOutput(NamedTuple):
+    prompt_token_ids: list[int]
+    num_cached_tokens: int
+
+
 class FakeEngine:
     def generate(self, prompts):
-        return [p + [7, 8] for p in prompts]
+        return [FakeRequestOutput(prompt, 0) for prompt in prompts]
 
     def sleep(self, level=2):
         pass

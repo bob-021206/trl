@@ -1,0 +1,120 @@
+# Tech 2 experiment results
+
+Tech 2 uses vLLM Automatic Prefix Caching (APC) with the existing TRL rollout-level sleep policy. Stage A sleeps after each generation turn with APC off. Stage B sleeps after the rollout with APC off. Stage C keeps the same rollout-level sleep policy and enables APC.
+
+In TRL, Tech 2 adds native `GRPOConfig.vllm_enable_prefix_caching` / `VLLMGeneration(enable_prefix_caching=...)` control for colocated vLLM and accumulates per-rollout prefix cache statistics (`vllm/prefix_cache_hit_rate`, `vllm/prefix_cache_cached_tokens`, and `vllm/prefix_cache_followup_hit_rate`) in `GRPOTrainer`. Unit tests live in [`tests/test_vllm_prefix_caching.py`](../../../tests/test_vllm_prefix_caching.py).
+
+The results below use Qwen3-0.6B BF16, rank-8 LoRA, vLLM 0.32.0, and one RTX 5060 Laptop GPU. Complete chains per minute counts correctly ordered tool chains per minute of measured training, including rollout, reward, and optimizer work. Warmup, setup, and held-out evaluation are outside the timing window. [Numeric results for all arms](tech2-results.csv)
+
+| Experiment | Result |
+| --- | --- |
+| W1 singleton replay | With fixed inputs, cross-turn reuse saved a median **11.1%** of generation time across 24 pairs. A real LoRA weight synchronization changed a warm prompt from 960 cached tokens to zero. Its new token IDs and logprobs exactly matched the cold-cache reference. |
+| W1 fixed-work training steps | Median step time at K=2, 4, and 8 fell by **11.9%, 12.5%, and 24.7%**. The original K=4/8 fixed replays held configured memory fraction constant and resolved different KV capacities across APC settings. |
+| W1 natural K=4, matched A/B/C | Two seeds each ran 64 steps per arm. A → B cut weight syncs from about five to one per step. B → C raised complete-chain throughput by **19.8%–20.4%**. A → C throughput rose **37.1%–38.8%**. All arms used 9,088 KV slots and about 4.13–4.14 GiB peak device memory. |
+| W1 natural K=4/8, 64-step APC pairs | Four pairs at 9,088 KV slots showed **11.0%–23.3%** higher full-chain throughput with APC. |
+| W1 K=8, fixed KV pressure | 5,632 slots preserved step time and saved **0.37 GiB** versus 9,088. At 3,584 slots the hit rate fell **91.2% → 84.1%**, with 2,920 block evictions per measured run. The 288-token probe observed **23 preemptions** at 5,376 slots versus zero at 9,088. |
+| W1 K=8, natural training at two capacities | APC shortened median rollout time by **33.6%–44.4%** across four pairs. Full-chain throughput rose **17.1%–19.5%** at 5,632 slots, and changed **−7.2% / +10.7%** at 9,088 slots. With APC enabled, 5,632 slots saved **0.37 GiB** with similar median rollout time, and increased preemptions from one to six or seven per measured run. |
+| W2 K2_top1, natural retrieval pilot | Both 16-step arms completed **35/56** measured training chains. APC cut median full-step time **6.889 → 5.119 s** and raised throughput **23.78 → 29.80 chains/min (+25.3%)**. Follow-up hit rate was **79.7%** and generated tokens fell **6.4%**. |
+
+[Exact weight-freshness audit](tech2-weight-freshness.json) · [W1 A/B/C figure](assets/tech2-w1-abc.png) · [W1 KV pressure figure](assets/tech2-w1-kv-pressure.png) · [Qwen3-1.7B L4 W1–W3 breakdown](assets/tech2-1.7b-l4-breakdown.png)
+
+## Qwen3-1.7B on NVIDIA L4 (24 GB): W1 / W2 / W3 and long context
+
+To eliminate laptop/WSL memory contention and evaluate larger model quality across all three team workloads, we ran 16 benchmark arms using `Qwen/Qwen3-1.7B` (revision `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e`), BF16, rank-8 LoRA, vLLM 0.32.0 (CUDA 13.0), `vllm_gpu_memory_utilization=0.45`, seed 0, and 32 held-out evaluation prompts on a dedicated Linux NVIDIA L4 (24 GB). Stage A used `abcdd497` (per-turn sleep); Stages B and C used `65b3cc33` (native `GRPOConfig.vllm_enable_prefix_caching` and `vllm/prefix_cache_*` trainer metrics). All 16 runs passed with zero lifecycle mismatches and ~13.94–14.36 GiB peak device memory.
+
+| Workload | Stage | Syncs / rollout | Step p50 (s) | Rollout p50 (s) | Chains / min | Follow-up hit | Held-out acc (n=32) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| W1 `K4_L256_P256` | A / B / **C** | 5.00 / 1.00 / **1.00** | 10.866 / 7.631 / **6.582** | 7.056 / 3.693 / **2.652** | 20.86 / 30.05 / **34.62** | 0% / 0% / **87.0%** | 0.0% / 0.0% / 0.0% |
+| W1 `K8_L256_P256` | A / B / **C** | 9.00 / 1.00 / **1.00** | 22.742 / 16.326 / **12.885** | 14.524 / 8.054 / **4.635** | 10.62 / 14.85 / **18.83** | 0% / 0% / **91.7%** | 0.0% / 0.0% / 0.0% |
+| W1 `K4_L1024_P256` | B / **C** | 1.00 / **1.00** | 23.511 / **19.942** | 6.300 / **3.299** | 10.29 / **11.96** | 0% / **82.4%** | 0.0% / 0.0% |
+| W2 `K3_top1` | A / B / **C** | 4.00 / 1.00 / **1.00** | 9.731 / 7.275 / **6.324** | 5.934 / 3.481 / **2.550** | 15.06 / 20.12 / **22.26** | 0% / 0% / **85.3%** | 25.0% / 25.0% / **28.1%** |
+| W2 `K3_top3` | B / **C** | 1.00 / **1.00** | 14.363 / **12.439** | 4.484 / **2.808** | 5.78 / **7.24** | 0% / **79.4%** | 0.0% / 0.0% |
+| W3 `K2_top3` (MuSiQue) | A / B / **C** | 2.23 / 1.00 / **1.00** | 5.342 / 4.595 / **4.290** | 2.620 / 1.792 / **1.605** | 5.57 / 7.52 / **8.15** | 0% / 0% / **72.2%** | 12.5% / 15.6% / **15.6%** |
+
+- **Clean phase attribution:** Across all four A/B/C groups, training time (`policy_logprob` + forward + backward) remained invariant (within 0.06 s). Tech 1 (A → B) removed repeated weight sync/sleep overhead (e.g., `7.36 → 0.70 s` on W1 K=8), and Tech 2 (B → C) cut vLLM generation time by **18.3%–54.4%**.
+- **Scaling with chain and context length:** On W1 K=8 (identical 7,872 generated tokens across A, B, and C), A → C achieved **1.76×** full-step speedup (**3.13×** rollout, **+77.3%** chain throughput). On long-context cells (`W1 K4_L1024` and `W2 K3_top3`), pure APC sped up rollouts by **1.91×** and **1.60×** (**1.18×** and **1.15×** full-step as training compute takes a larger share).
+- **Task quality preservation:** On W2 `K3_top1` (25.0% → 25.0% → 28.1%) and real-world W3 MuSiQue (12.5% → 15.6% → 15.6%), enabling Tech 1 + Tech 2 caused zero held-out accuracy degradation.
+
+![Qwen3-1.7B L4 W1-W3 breakdown](assets/tech2-1.7b-l4-breakdown.png)
+
+The natural runs sampled different trajectories, and each L4 cell currently uses one seed (holding `vllm_gpu_memory_utilization=0.45` fixed, which resolved to 55,504 or 59,360 KV slots across arms). Multi-seed L4 repeats, 4B scaling (on ≥40 GB GPUs), and KV-aware rollout micro-batching remain for the next iteration.
+
+## Reproduce
+
+Run from the repository root after [setup](../README.md#environment-and-shared-settings), with one visible GPU and fresh output directories.
+
+```bash
+REPO=$(pwd)
+RUNS="$REPO/HPML_WORK/profiling/runs/tech2-repeat"
+MODEL=Qwen/Qwen3-0.6B
+REV=c1899de289a04d12100db370d81485cdf75e47ca
+ADAPTER="$RUNS/k2-s0-awake/final_model"
+
+for k in 2 4 8; do
+  cell="HPML_WORK/data_prepare/out/w1/K${k}_L256_P256"
+  if [[ ! -f "$cell/meta.json" ]]; then
+    .venv-hpml/bin/python HPML_WORK/data_prepare/w1_generate.py \
+      --K "$k" --L-obs 256 --P 256 --num-samples 512 --seed 0
+  fi
+  .venv-hpml/bin/python HPML_WORK/data_prepare/w1_check.py "$cell"
+done
+
+profile() {
+  "$REPO/.venv-issue7429/bin/python" -u -m HPML_WORK.profiling.run \
+    --model "$MODEL" --revision "$REV" --vllm-gpu-memory-utilization 0.30 "$@"
+}
+
+# K=2 pilot and warm-start adapters. Use seeds 1 and 2 for the additional pairs.
+for variant in awake awake_cache; do
+  profile --variant "$variant" --seed 0 --cell HPML_WORK/data_prepare/out/w1/K2_L256_P256 \
+    --max-steps 96 --warmup-steps 5 --eval-samples 32 --followed-weight 1 --learning-rate 3e-5 \
+    --save-adapter --output "$RUNS/k2-s0-$variant"
+done
+
+# Fixed singleton generation and weight freshness check.
+.venv-issue7429/bin/python -m HPML_WORK.profiling.prefix_replay \
+  --model "$MODEL" --revision "$REV" --gpu-memory-utilization 0.30 \
+  --adapter "$RUNS/k2-s0-awake_cache/final_model" --cell HPML_WORK/data_prepare/out/w1/K2_L256_P256 \
+  --pairs 24 --warmup 4 --generated-tokens 16 --output "$RUNS/singleton"
+
+# Fixed full-step replay and natural B/C long runs.
+for k in 2 4 8; do
+  cell="HPML_WORK/data_prepare/out/w1/K${k}_L256_P256"
+  for variant in awake awake_cache; do
+    profile --variant "$variant" --cell "$cell" --max-steps 24 --warmup-steps 4 \
+      --train-samples 64 --eval-samples 0 --replay-generated-tokens 16 \
+      --output "$RUNS/fixed-k$k-$variant"
+  done
+done
+for k in 4 8; do
+  for seed in 0 1; do
+    variants=(awake awake_cache)
+    if [[ "$seed" == 1 ]]; then variants=(awake_cache awake); fi
+    for variant in "${variants[@]}"; do
+      profile --variant "$variant" --seed "$seed" --initial-adapter "$ADAPTER" \
+        --cell "HPML_WORK/data_prepare/out/w1/K${k}_L256_P256" \
+        --max-steps 64 --warmup-steps 6 --eval-samples 32 --followed-weight 1 \
+        --learning-rate 3e-5 --save-adapter --output "$RUNS/k$k-s$seed-$variant"
+    done
+  done
+done
+```
+
+For matched A/B/C, use detached worktrees at `6f947171`. In the Stage A worktree, restore `trl/` from `abcdd497` to use the old sleep policy. Run the same 64-step K=4 command above there with `--variant baseline`, and run B/C in the awake worktree. Pass absolute paths for data, adapter, and outputs. Stage A's original source revision is recorded as a detached overlay in the CSV. Regenerating the pilot adapter uses the same protocol and can yield different weights when sampling or the runtime changes.
+
+For the K=8 pressure sweep, use the fixed-step command with APC on, 12 steps, four warmup steps, and `--vllm-kv-cache-blocks 568`, `352`, or `224`. Run each budget twice in reverse order. The longer decode probe uses blocks 568/336, `--replay-generated-tokens 288 --max-steps 5 --warmup-steps 2`. The natural capacity comparison uses the natural K=8 command with 32 steps, four warmup steps, and blocks 352/568 crossed with APC off/on for both seeds.
+
+```bash
+# W2 retrieval pilot (0.6B). Generate the knowledge base and cell if absent.
+.venv-hpml/bin/python HPML_WORK/data_prepare/w2_kb.py
+.venv-hpml/bin/python HPML_WORK/data_prepare/w2_generate.py --K 2 --top-k 1 --num-samples 512 --seed 0
+.venv-hpml/bin/python HPML_WORK/data_prepare/w2_check.py HPML_WORK/data_prepare/out/w2/K2_top1
+for variant in awake_cache awake; do
+  profile --config HPML_WORK/profiling/configs/w2.json --variant "$variant" --seed 0 \
+    --max-steps 16 --warmup-steps 2 --eval-samples 32 --followed-weight 1 --learning-rate 3e-5 \
+    --vllm-kv-cache-blocks 568 --save-adapter --output "$RUNS/w2-$variant"
+done
+
+# Qwen3-1.7B W1 / W2 / W3 + long-context suite on 24 GB Linux GPU (e.g., Colab L4):
+RUN_LONG_CONTEXT=1 bash HPML_WORK/profiling/run_colab_4b_w1_w3.sh
+```

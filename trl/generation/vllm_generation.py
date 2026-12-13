@@ -14,10 +14,12 @@
 
 """vLLM-based generation backend for TRL trainers."""
 
+import inspect
 import logging
 import math
 import os
 from contextlib import nullcontext
+from functools import wraps
 from typing import TYPE_CHECKING
 
 import torch
@@ -171,6 +173,9 @@ class VLLMGeneration:
         enable_sleep_mode (`bool`, *optional*, defaults to `False`):
             Whether to enable sleep mode for the engine to offload weights/cache during the optimizer step. Keeps GPU
             memory usage low, but waking the engine adds host–device transfer latency.
+        enable_prefix_caching (`bool` or `None`, *optional*):
+            Whether to enable vLLM automatic prefix caching in colocated mode. When `None` (default), vLLM's own
+            default is used. This setting only applies when `mode` is set to `"colocate"`.
         model_impl (`str`, *optional*, defaults to `"auto"`):
             Model implementation to use for vLLM.
             - "auto" will try to use the vLLM implementation, if it exists, and fall back to the Transformers
@@ -233,6 +238,7 @@ class VLLMGeneration:
         max_model_length: int | None = None,
         max_num_seqs: int | None = None,
         enable_sleep_mode: bool = False,
+        enable_prefix_caching: bool | None = None,
         model_impl: str = "auto",
         trust_remote_code: bool = False,
         # Generation configuration
@@ -267,6 +273,7 @@ class VLLMGeneration:
         self.max_model_length = max_model_length
         self.max_num_seqs = max_num_seqs
         self.enable_sleep_mode = enable_sleep_mode
+        self.enable_prefix_caching = enable_prefix_caching
         self.model_impl = model_impl
         self.trust_remote_code = trust_remote_code
 
@@ -287,6 +294,10 @@ class VLLMGeneration:
         # Tensor names, dtypes and shapes streamed to the server on each weight sync. Collected on the first sync, as
         # it requires gathering the parameters, and constant afterwards.
         self._weight_metadata = None
+        self._kv_evictions_total = 0
+        self._kv_preemptions_total = 0
+        self._kv_pressure_hooks_attached = False
+        self.reset_prefix_cache_stats()
 
         self._init_vllm()
 
@@ -348,24 +359,28 @@ class VLLMGeneration:
                         raise ValueError("vLLM does not support in-flight 8-bit quantization.")
 
             # Build LLM initialization kwargs
-            self.llm = LLM(
-                model=model.name_or_path,
-                tensor_parallel_size=self.tensor_parallel_size,
-                gpu_memory_utilization=self.gpu_memory_utilization,
-                max_model_len=self.max_model_length,
-                max_num_seqs=self.max_num_seqs,
-                enable_sleep_mode=self.enable_sleep_mode,
-                model_impl=self.model_impl,
-                distributed_executor_backend="external_launcher",
+            llm_kwargs = {
+                "model": model.name_or_path,
+                "tensor_parallel_size": self.tensor_parallel_size,
+                "gpu_memory_utilization": self.gpu_memory_utilization,
+                "max_model_len": self.max_model_length,
+                "max_num_seqs": self.max_num_seqs,
+                "enable_sleep_mode": self.enable_sleep_mode,
+                "model_impl": self.model_impl,
+                "distributed_executor_backend": "external_launcher",
                 # Feed identical seed for tp groups to ensure sampling results are the same across workers
-                seed=accelerator.process_index // self.tensor_parallel_size,
+                "seed": accelerator.process_index // self.tensor_parallel_size,
                 # Latest vLLM v1 memory profiler is misled by the high default value (i.e., 32768) - thinking there's not enough memory
-                max_num_batched_tokens=4096,
+                "max_num_batched_tokens": 4096,
                 # Important so temperature scaling/logit tweaking affects the TIS log probs
-                logprobs_mode="processed_logprobs",
-                quantization=quantization,
-                trust_remote_code=self.trust_remote_code,
-            )
+                "logprobs_mode": "processed_logprobs",
+                "quantization": quantization,
+                "trust_remote_code": self.trust_remote_code,
+            }
+            if self.enable_prefix_caching is not None:
+                llm_kwargs["enable_prefix_caching"] = self.enable_prefix_caching
+            self.llm = LLM(**llm_kwargs)
+            self._attach_kv_pressure_hooks()
             if self.enable_sleep_mode:
                 self.llm.sleep(level=2)
             # Sleep level 2 discards the weights; track it so that generate() knows it must re-push them
@@ -743,17 +758,104 @@ class VLLMGeneration:
                 # Each rank generates all outputs — we keep only our share.
                 local_rank_in_group = torch.distributed.get_rank(group=self.tp_group)
                 tp_slice = slice(local_rank_in_group * orig_size, (local_rank_in_group + 1) * orig_size)
+                outputs_for_rank = all_outputs[tp_slice]
                 prompt_ids = all_prompt_ids[tp_slice]
                 completion_ids = all_completion_ids[tp_slice]
                 logprobs = all_logprobs[tp_slice] if all_logprobs is not None else None
                 logprob_token_ids = all_logprob_token_ids[tp_slice] if all_logprob_token_ids is not None else None
             else:
+                outputs_for_rank = all_outputs
                 prompt_ids = all_prompt_ids
                 completion_ids = all_completion_ids
                 logprobs = all_logprobs
                 logprob_token_ids = all_logprob_token_ids
 
+            self._record_prefix_cache_stats(outputs_for_rank)
+
         return prompt_ids, completion_ids, logprobs, logprob_token_ids
+
+    def _attach_kv_pressure_hooks(self):
+        """Attach lightweight counters to the colocated vLLM V1 scheduler and block pool when available."""
+        if self._kv_pressure_hooks_attached or self.mode != "colocate":
+            return
+        llm_engine = getattr(self.llm, "llm_engine", None)
+        engine_core = getattr(getattr(llm_engine, "engine_core", None), "engine_core", None)
+        scheduler = getattr(engine_core, "scheduler", None)
+        pool = getattr(getattr(scheduler, "kv_cache_manager", None), "block_pool", None)
+        orig_evict = getattr(pool, "_maybe_evict_cached_block", None)
+        orig_preempt = getattr(scheduler, "_preempt_request", None)
+        if not (
+            (inspect.ismethod(orig_evict) or inspect.isfunction(orig_evict))
+            and (inspect.ismethod(orig_preempt) or inspect.isfunction(orig_preempt))
+        ):
+            return
+
+        @wraps(orig_evict)
+        def tracked_evict(*args, **kwargs):
+            evicted = orig_evict(*args, **kwargs)
+            self._kv_evictions_total += int(evicted)
+            return evicted
+
+        @wraps(orig_preempt)
+        def tracked_preempt(*args, **kwargs):
+            result = orig_preempt(*args, **kwargs)
+            self._kv_preemptions_total += 1
+            return result
+
+        pool._maybe_evict_cached_block = tracked_evict
+        scheduler._preempt_request = tracked_preempt
+        self._kv_pressure_hooks_attached = True
+
+    def reset_prefix_cache_stats(self):
+        """Reset prefix cache hit and KV pressure statistics accumulated across generation turns."""
+        self._prefix_cache_prompt_tokens = 0
+        self._prefix_cache_cached_tokens = 0
+        self._prefix_cache_followup_prompt_tokens = 0
+        self._prefix_cache_followup_cached_tokens = 0
+        self._prefix_cache_turns = 0
+        self._rollout_evictions_start = self._kv_evictions_total
+        self._rollout_preemptions_start = self._kv_preemptions_total
+
+    def _record_prefix_cache_stats(self, outputs):
+        turn_prompt_tokens = 0
+        turn_cached_tokens = 0
+        reported = False
+        for output in outputs:
+            cached = getattr(output, "num_cached_tokens", None)
+            if isinstance(cached, int) and not isinstance(cached, bool):
+                prompt_len = len(output.prompt_token_ids) if output.prompt_token_ids is not None else 0
+                turn_prompt_tokens += prompt_len
+                turn_cached_tokens += cached
+                reported = True
+        if reported:
+            self._prefix_cache_prompt_tokens += turn_prompt_tokens
+            self._prefix_cache_cached_tokens += turn_cached_tokens
+            if self._prefix_cache_turns > 0:
+                self._prefix_cache_followup_prompt_tokens += turn_prompt_tokens
+                self._prefix_cache_followup_cached_tokens += turn_cached_tokens
+            self._prefix_cache_turns += 1
+
+    def get_prefix_cache_stats(self) -> dict[str, int | float | None]:
+        """Return prefix cache hit statistics accumulated since the last reset."""
+        return {
+            "prompt_tokens": self._prefix_cache_prompt_tokens,
+            "cached_tokens": self._prefix_cache_cached_tokens,
+            "hit_rate": (
+                self._prefix_cache_cached_tokens / self._prefix_cache_prompt_tokens
+                if self._prefix_cache_prompt_tokens > 0
+                else None
+            ),
+            "followup_prompt_tokens": self._prefix_cache_followup_prompt_tokens,
+            "followup_cached_tokens": self._prefix_cache_followup_cached_tokens,
+            "followup_hit_rate": (
+                self._prefix_cache_followup_cached_tokens / self._prefix_cache_followup_prompt_tokens
+                if self._prefix_cache_followup_prompt_tokens > 0
+                else None
+            ),
+            "turns": self._prefix_cache_turns,
+            "evictions": self._kv_evictions_total - self._rollout_evictions_start,
+            "preemptions": self._kv_preemptions_total - self._rollout_preemptions_start,
+        }
 
     def sleep(self):
         """Release the GPU memory held by the colocated vLLM engine.

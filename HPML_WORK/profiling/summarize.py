@@ -21,6 +21,13 @@ def percentile(values, fraction):
     return ordered[lo] + (ordered[hi] - ordered[lo]) * (position - lo)
 
 
+def summarize_cache(turns):
+    complete = bool(turns) and all(turn["cached_prompt_tokens"] is not None for turn in turns)
+    prompt = sum(turn["prompt_tokens"] for turn in turns) if complete else None
+    cached = sum(turn["cached_prompt_tokens"] for turn in turns) if complete else None
+    return prompt, cached, cached / prompt if prompt else None
+
+
 def reduce_events(events, warmup_steps, variant=None):
     steps = [
         e
@@ -81,6 +88,28 @@ def reduce_events(events, warmup_steps, variant=None):
     total_tokens = sum(e["fields"]["generated_tokens"] for e in by_name["generation_turn"])
     trajectories = sum(e["fields"]["trajectories"] for e in by_name["rollout"])
     quality = [e["fields"] for e in by_name["quality_sample"]]
+    full_chains = sum(q["fully_followed"] for q in quality)
+    tool_errors = sum(q.get("tool_errors", 0) for q in quality)
+    turn_rows = []
+    for event in by_name["engine_generate"]:
+        prompts = event["fields"].get("prompt_tokens_by_request", [])
+        hits = event["fields"].get("cached_tokens_by_request", [])
+        turn_rows.append(
+            {
+                "step": event["step"],
+                "rollout": event["rollout"],
+                "turn": event["turn"],
+                "requests": len(prompts),
+                "engine_ms": event["duration_ms"],
+                "prompt_tokens": sum(prompts),
+                "cached_prompt_tokens": sum(hits) if hits and all(hit is not None for hit in hits) else None,
+            }
+        )
+    followup_turns = [turn for turn in turn_rows if turn["turn"] is not None and turn["turn"] > 0]
+    singleton_turns = [turn for turn in followup_turns if turn["requests"] == 1]
+    prompt_tokens, cached_tokens, cache_hit_rate = summarize_cache(turn_rows)
+    followup_prompt, followup_cached, followup_hit_rate = summarize_cache(followup_turns)
+    singleton_prompt, singleton_cached, singleton_hit_rate = summarize_cache(singleton_turns)
     exclusive = defaultdict(float)
     for event in measured:
         exclusive[event["name"]] += event["exclusive_ms"]
@@ -112,6 +141,11 @@ def reduce_events(events, warmup_steps, variant=None):
         "trajectories": trajectories,
         "generated_tokens_per_s": total_tokens / (total_ms / 1000),
         "trajectories_per_s": trajectories / (total_ms / 1000),
+        "completed_tool_chains": full_chains if quality else None,
+        "completed_tool_chains_per_min": full_chains / (total_ms / 60000) if quality else None,
+        "successful_tool_calls_per_s": (sum(q["tool_calls"] for q in quality) - tool_errors) / (total_ms / 1000)
+        if quality
+        else None,
         "sync_calls": len(by_name["sync_weights"]),
         "syncs_per_rollout": len(by_name["sync_weights"]) / len(rollout_rows) if rollout_rows else None,
         "generation_calls": len(by_name["generation_turn"]),
@@ -119,7 +153,7 @@ def reduce_events(events, warmup_steps, variant=None):
         "fully_followed_rate": statistics.mean(q["fully_followed"] for q in quality) if quality else None,
         "actual_tool_calls_mean": statistics.mean(q["tool_calls"] for q in quality) if quality else None,
         "actual_tool_calls_p95": percentile([q["tool_calls"] for q in quality], 0.95),
-        "tool_errors": sum(q.get("tool_errors", 0) for q in quality),
+        "tool_errors": tool_errors,
         "quality_samples": len(quality),
         "torch_peak_allocated_bytes": max(
             (e["fields"].get("torch_peak_allocated_bytes", 0) for e in steps), default=None
@@ -131,7 +165,18 @@ def reduce_events(events, warmup_steps, variant=None):
         or None,
         "device_peak_used_bytes": None,
         "prefill_tokens": None,
-        "cache_hit_rate": None,
+        "cache_hit_rate": cache_hit_rate,
+        "cache_prompt_tokens": prompt_tokens,
+        "cached_prompt_tokens": cached_tokens,
+        "uncached_prompt_tokens": prompt_tokens - cached_tokens if prompt_tokens is not None else None,
+        "followup_generation_calls": len(followup_turns),
+        "followup_cache_prompt_tokens": followup_prompt,
+        "followup_cached_prompt_tokens": followup_cached,
+        "followup_cache_hit_rate": followup_hit_rate,
+        "singleton_followup_calls": len(singleton_turns),
+        "singleton_followup_prompt_tokens": singleton_prompt,
+        "singleton_followup_cached_tokens": singleton_cached,
+        "singleton_followup_cache_hit_rate": singleton_hit_rate,
         "heldout_accuracy": statistics.mean(q["correct"] for q in eval_quality) if eval_quality else None,
         "heldout_samples": len(eval_quality),
         "heldout_fully_followed_rate": statistics.mean(q["fully_followed"] for q in eval_quality)
@@ -166,6 +211,7 @@ def reduce_events(events, warmup_steps, variant=None):
     details = {
         "rollouts": rollout_rows,
         "steps": step_rows,
+        "generation_turns": turn_rows,
         "trainer_logs": log_rows,
         "exclusive_ms_per_step": {k: v / len(steps) for k, v in exclusive.items()},
         "tool_calls_histogram": dict(Counter(q["tool_calls"] for q in quality)),
@@ -203,6 +249,7 @@ def summarize_run(path):
         "nvtx": manifest["nvtx"],
         "harness": manifest.get("harness_hashes"),
         "split": manifest.get("split_sha256"),
+        "initial_adapter_sha256": manifest.get("initial_adapter_sha256"),
         "budgets": manifest["data_meta"].get("grpo_config"),
     }
     summary.update(
@@ -220,6 +267,7 @@ def summarize_run(path):
     write_json(path / "summary.json", {"summary": summary, **details})
     write_table(path / "steps.csv", details["steps"])
     write_table(path / "rollouts.csv", details["rollouts"])
+    write_table(path / "generation-turns.csv", details["generation_turns"])
     write_table(path / "trainer-logs.csv", details["trainer_logs"])
     quality = [
         {"phase": e.get("phase", "train"), "step": e["step"], "rollout": e["rollout"], **e["fields"]}

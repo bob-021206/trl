@@ -2,7 +2,7 @@
 
 This harness measures the real tool-calling GRPO workload: rollout and optimizer-step latency, generated-token throughput, GPU memory, and task quality. It also exports PyTorch traces for Perfetto and NVTX ranges for Nsight Systems.
 
-The results below use **Qwen3-4B on W1/K2_L64_P256**.
+The profiling examples use **Qwen3-4B on W1/K2_L64_P256**. The [Tech 2 benchmark reports](#tech-2-experiments) cover Qwen3-0.6B on W1 and W2.
 
 ## 1. What runs and where the code lives
 
@@ -91,6 +91,10 @@ git cherry-pick 4b9eb201e2a9efa5e9749311d6aa8ec29d85b6cf
 ```
 
 Skip that integration if it is already present. The runner rejects a variant that does not match the source lifecycle. The supplied A runs use baseline source; B uses the same awake patch in all three modes. Each run's `manifest.json` records its exact commit.
+
+### Tech 2 experiments
+
+[Tech 2 experiment results](docs/tech2.md) summarizes W1 and W2, links the numeric evidence and main figures, and provides reproduction commands. The harness uses vLLM APC for cross-turn reuse. The profiling runner can also replay fixed token sequences and measure KV-cache pressure.
 
 ### Benchmark: latency, throughput, memory and quality
 

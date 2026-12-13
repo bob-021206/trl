@@ -158,7 +158,9 @@ def main():
             "peak_reserved_gib": round(torch.cuda.max_memory_reserved() / 1024**3, 3),
             "train_loss": train_result.training_loss,
         },
-        "output_dir": output_dir.relative_to(REPO_ROOT).as_posix() if output_dir.is_relative_to(REPO_ROOT) else str(output_dir),
+        "output_dir": output_dir.relative_to(REPO_ROOT).as_posix()
+        if output_dir.is_relative_to(REPO_ROOT)
+        else str(output_dir),
     }
     metrics_output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))

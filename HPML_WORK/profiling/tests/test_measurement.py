@@ -49,6 +49,9 @@ class MeasurementTests(unittest.TestCase):
                 sum(e["duration_ms"] for e in rec.events if e["name"] == "optimizer_step" and e["step"] > 1) / 1000
             )
             self.assertAlmostEqual(row["generated_tokens_per_s"], 24 / total_s)
+            self.assertEqual(row["completed_tool_chains"], 4)
+            self.assertAlmostEqual(row["completed_tool_chains_per_min"], 240 / total_s)
+            self.assertAlmostEqual(row["successful_tool_calls_per_s"], 8 / total_s)
             details = json.loads((output / "summary.json").read_text())
             self.assertTrue(all(r["sleep_inside"] == 3 and r["sleep_after"] == 0 for r in details["rollouts"]))
 
@@ -78,6 +81,8 @@ class MeasurementTests(unittest.TestCase):
         broken["warmup_steps"] = broken["max_steps"]
         with self.assertRaises(ValueError):
             validate_config(broken)
+        with self.assertRaisesRegex(ValueError, "block override"):
+            validate_config(dict(config, vllm_kv_cache_blocks=0))
 
     def test_failed_runs_are_not_summarized(self):
         with tempfile.TemporaryDirectory() as temp:

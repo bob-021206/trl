@@ -18,8 +18,8 @@ WIKITEXT_REVISION = "b08601e04326c79dfdd32d625aee71d232d685c3"
 class Lengths:
     """Measure token lengths under the Qwen3 chat template with `enable_thinking=False`."""
 
-    def __init__(self, tokenizer_name, tools):
-        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
+    def __init__(self, tokenizer_name, tools, revision=None):
+        self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_name, revision=revision)
         self.tools = [get_json_schema(tool) for tool in tools]
         self.tool_name = self.tools[0]["function"]["name"]
         # Same dummy conversation as `GRPOTrainer._get_tool_suffix_ids`
@@ -45,29 +45,38 @@ class Lengths:
             enable_thinking=False,
         )
 
+    def tool_suffix_ids(self, content):
+        tool_message = {"role": "tool", "name": self.tool_name, "content": content}
+        return self._apply(self._dummy + [tool_message], add_generation_prompt=True)[self._dummy_len :]
+
     def tool_suffix(self, content):
         """Number of tokens GRPOTrainer appends for one tool result (includes the next generation prompt)."""
-        tool_message = {"role": "tool", "name": self.tool_name, "content": content}
-        return len(self._apply(self._dummy + [tool_message], add_generation_prompt=True)) - self._dummy_len
+        return len(self.tool_suffix_ids(content))
 
     def system(self, system_content):
         """Number of tokens of the rendered system block (system text + tool schema), up to its `<|im_end|>`."""
         ids = self._apply([{"role": "system", "content": system_content}], False, tools=self.tools)
         return ids.index(self.tokenizer.eos_token_id) + 1
 
+    def prompt_ids(self, prompt):
+        return self._apply(prompt, add_generation_prompt=True, tools=self.tools)
+
     def prompt(self, prompt):
         """Number of prompt tokens fed to vLLM for the first turn."""
-        return len(self._apply(prompt, add_generation_prompt=True, tools=self.tools))
+        return len(self.prompt_ids(prompt))
 
     def text(self, text):
         return len(self.tokenizer(text, add_special_tokens=False)["input_ids"])
 
-    def generated(self, content, arguments=None):
-        """Number of tokens the model generates for one assistant turn (Qwen3 tool-call format)."""
+    def generated_ids(self, content, arguments=None):
         if arguments is not None:
             call = json.dumps({"name": self.tool_name, "arguments": arguments}, ensure_ascii=False)
             content = f"{content}\n<tool_call>\n{call}\n</tool_call>"
-        return self.text(content + "<|im_end|>")
+        return self.tokenizer(content + "<|im_end|>", add_special_tokens=False)["input_ids"]
+
+    def generated(self, content, arguments=None):
+        """Number of tokens the model generates for one assistant turn (Qwen3 tool-call format)."""
+        return len(self.generated_ids(content, arguments))
 
     def fit(self, measure, head, corpus_ids, start, target):
         """

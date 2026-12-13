@@ -106,11 +106,14 @@ def memory_history(torch, config, output):
             torch.cuda.memory._record_memory_history(enabled=None)
 
 
-def measurement_callback(torch, TrainerCallback, recorder, config, profiler_ref, allocator_samples):
+def measurement_callback(
+    torch, TrainerCallback, recorder, config, profiler_ref, allocator_samples, cache_snapshot=None
+):
     class MeasurementCallback(TrainerCallback):
         active = None
         optimizer = None
         start_event = None
+        cache_stats_before = None
 
         def sample_allocator(self, boundary):
             allocator_samples.append(
@@ -126,6 +129,8 @@ def measurement_callback(torch, TrainerCallback, recorder, config, profiler_ref,
 
         def on_step_begin(self, args, state, control, **kwargs):
             torch.cuda.synchronize()
+            if cache_snapshot is not None and state.global_step == config["warmup_steps"]:
+                self.cache_stats_before = cache_snapshot()
             recorder.step = state.global_step + 1
             torch.cuda.reset_peak_memory_stats()
             self.sample_allocator("step_begin")

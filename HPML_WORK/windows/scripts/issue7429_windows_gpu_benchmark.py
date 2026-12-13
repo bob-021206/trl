@@ -125,7 +125,9 @@ def main():
     if not args.output.is_absolute():
         args.output = REPO_ROOT / args.output
     if platform.system() != "Windows":
-        raise RuntimeError("This benchmark targets native Windows. Use issue7429_live_benchmark.py on Linux with vLLM.")
+        raise RuntimeError(
+            "This benchmark targets native Windows. Use issue7429_live_benchmark.py on Linux with vLLM."
+        )
     if not torch.cuda.is_available():
         raise RuntimeError("A CUDA-enabled PyTorch install and NVIDIA GPU are required.")
     if args.dtype == "bfloat16" and not torch.cuda.is_bf16_supported():
@@ -164,9 +166,7 @@ def main():
         for policy, sleep_between_turns in policies.items():
             if next(model.parameters()).device.type != "cpu":
                 _sleep_model(model)
-            results[policy].append(
-                _run_policy(model, tokenizer, args.turns, args.max_new_tokens, sleep_between_turns)
-            )
+            results[policy].append(_run_policy(model, tokenizer, args.turns, args.max_new_tokens, sleep_between_turns))
 
     report = {
         "benchmark": "Windows GPU Qwen3 weight-residency emulation (Transformers, not vLLM)",
@@ -189,9 +189,7 @@ def main():
                     round(statistics.median(run["generation_ms"][turn] for run in runs), 3)
                     for turn in range(args.turns)
                 ],
-                "median_weight_reload_ms": round(
-                    statistics.median(sum(run["weight_reload_ms"]) for run in runs), 3
-                ),
+                "median_weight_reload_ms": round(statistics.median(sum(run["weight_reload_ms"]) for run in runs), 3),
                 "max_peak_allocated_gib": max(run["peak_allocated_gib"] for run in runs),
             }
             for policy, runs in results.items()

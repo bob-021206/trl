@@ -4,6 +4,7 @@ from pathlib import Path
 
 import matplotlib
 
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -34,7 +35,7 @@ def _read_report(path):
 
     policies = []
     if "policies" in report:
-        for policy, runs in report["policies"].items():
+        for policy in report["policies"]:
             summary = report["summary"][policy]
             policies.append(
                 {
@@ -88,9 +89,7 @@ def _plot_training_reports(reports, runs, output):
 
     x_positions = np.arange(len(runs))
     width = 0.8 / len(runs)
-    for offset, (key, label) in enumerate(
-        (("peak_allocated_gib", "Allocated"), ("peak_reserved_gib", "Reserved"))
-    ):
+    for offset, (key, label) in enumerate((("peak_allocated_gib", "Allocated"), ("peak_reserved_gib", "Reserved"))):
         values = [run[key] for run in runs]
         axes[0, 2].bar(
             x_positions + (offset - 0.5) * width,
