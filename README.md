@@ -4,7 +4,7 @@
 > **Semester:** Fall 2026
 > **Instructor:** Dr. Kaoutar El Maghraoui
 
-This repository is a fork of [Hugging Face TRL](https://github.com/huggingface/trl). Our changes to the library are in `trl/` and `tests/`; our profiling harness, workloads and experiment scripts are in [`HPML_WORK/`](HPML_WORK/). The original TRL README is kept as [`README_TRL.md`](README_TRL.md).
+This repository is a fork of [Hugging Face TRL](https://github.com/huggingface/trl). Our changes to the library are in `trl/` and `tests/`; our profiling harness, workloads and experiment scripts are in [`HPML_WORK/`](HPML_WORK/). The original TRL README is kept as [`README_TRL.md`](README_TRL.md). For a file-by-file list of our changes relative to upstream TRL, see [`HPML_CONTRIBUTION.md`](HPML_CONTRIBUTION.md).
 
 ---
 
@@ -31,7 +31,7 @@ This repository is a fork of [Hugging Face TRL](https://github.com/huggingface/t
 | Item | Link |
 | --- | --- |
 | GitHub repository | https://github.com/bob-021206/trl |
-| Experiment-tracking dashboard (public) | [dashboard link] |
+| Experiment-tracking dashboard (public) | https://forge.coreweave.com/wandb/1mageyi/hpml-grpo-l4 |
 | Final report | [`deliverables/Team13_HPML_Final_Report.pdf`](deliverables/) |
 | Final presentation | [`deliverables/Team13_HPML_Final_Presentation.pptx`](deliverables/) |
 
