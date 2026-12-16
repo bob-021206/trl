@@ -213,10 +213,12 @@ These commands reproduce the headline result in Section 4 (about [XX] minutes on
 
 ## 7. Experiment Tracking
 
-- **Dashboard:** [public link]
-- **Platform:** [platform]
-- **Run tags:** baseline runs are tagged `[baseline]` (Stage A), optimized runs `[optimized]` (Stages B and C).
-- **Report or saved view:** [link]
+- **Dashboard:** https://forge.coreweave.com/wandb/1mageyi/hpml-grpo-l4
+- **Platform:** Weights & Biases (hosted on CoreWeave), project `hpml-grpo-l4`
+- **Run tags:** baseline runs are tagged `Baseline` + `Stage A`; optimized runs are tagged `Rollout sync` + `Stage B` (Tech 1) or `Prefix cache` + `Stage C` (Tech 1 + Tech 2). Each run also carries a workload tag (e.g. `w1-k8`, `w3-k2-top3`).
+- **Run groups:** `Benchmarks` (Stage A/B/C on all six workloads), `Long runs`, `Telemetry`, `Profiles`, `Batching` (KV-aware micro-batching) and `Local trials` (pilots).
+- **Logged:** run configuration (model, revision, stage, workload, seed, LoRA rank, learning rate, vLLM memory fraction); per-step step and rollout time (p50/p95), completed chains/min, tokens/s, phase breakdown (`phase_s/sync_weights`, `engine_wake`, `engine_sleep`, `engine_generate`, ...), syncs per rollout, prefix-cache follow-up hit rate, peak GPU memory, reward, and training and validation accuracy.
+- **Saved view:** workspace view "GRPO on L4": https://forge.coreweave.com/wandb/1mageyi/hpml-grpo-l4?nw=104d3wpa0h2
 
 ---
 
@@ -252,7 +254,6 @@ These commands reproduce the headline result in Section 4 (about [XX] minutes on
 | --- | --- | --- | --- |
 | ChatGPT, Claude | Explaining how TRL's existing colocated vLLM sleep/wake and weight-sync logic works before designing Tech 1 | None directly; informed changes to `trl/generation/vllm_generation.py` | Read the source to confirm the explanations; verified our changes with `tests/test_vllm_sleep.py` and benchmark runs |
 | ChatGPT, Claude | Reviewing our code and reported results for gaps and inconsistencies (e.g., numbers in the docs that did not match the result CSVs) | `HPML_WORK/profiling/docs/tech2.md`, result CSVs, `trl/` changes | Each issue was checked by a team member against the source data; all fixes and conclusions were made by the team |
-| [tool] | [use] | [files] | [check] |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
 
