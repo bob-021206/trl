@@ -7,7 +7,8 @@ set -euo pipefail
 # Safe to re-run: completed runs (with summary.json) are skipped automatically.
 
 REPO_URL="${REPO_URL:-https://github.com/bob-021206/trl.git}"
-BRANCH="${BRANCH:-feat/mingjng}"
+BRANCH="${BRANCH:-main}"
+BENCHMARK_COMMIT="${BENCHMARK_COMMIT:-}"
 STAGE_A_COMMIT="${STAGE_A_COMMIT:-abcdd49786d8409235151f5b391b15a05e14f122}"
 WORKDIR="${WORKDIR:-/content}"
 REPO="$WORKDIR/trl"
@@ -23,6 +24,7 @@ export TOKENIZERS_PARALLELISM=false
 
 echo "=== [0/5] GPU & Disk Check ==="
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
+mkdir -p "$WORKDIR"
 df -h "$WORKDIR"
 
 VRAM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n 1 | tr -d ' ')"
@@ -74,9 +76,16 @@ else
     git -C "$REPO" pull --ff-only origin "$BRANCH"
 fi
 git -C "$REPO" fetch origin main
+if [ -n "$BENCHMARK_COMMIT" ]; then
+    git -C "$REPO" checkout --detach "$BENCHMARK_COMMIT"
+fi
 
 if [ ! -d "$STAGE_A_REPO/.git" ] && [ ! -f "$STAGE_A_REPO/.git" ]; then
     git -C "$REPO" worktree add --detach "$STAGE_A_REPO" "$STAGE_A_COMMIT"
+fi
+if [ "$(git -C "$STAGE_A_REPO" rev-parse HEAD)" != "$(git -C "$REPO" rev-parse "$STAGE_A_COMMIT")" ]; then
+    echo "Stage A checkout does not match STAGE_A_COMMIT. Use a fresh WORKDIR." >&2
+    exit 1
 fi
 # Sync the current profiling harness into Stage-A worktree while keeping pre-Tech-1 trl/ untouched.
 rm -rf "$STAGE_A_REPO/HPML_WORK/profiling"
@@ -117,8 +126,9 @@ if [ ! -x "$TRAIN_PY" ]; then
         -r "$REPO/HPML_WORK/profiling/requirements.txt"
 fi
 
-# Verify both Stage-B/C (feat/mingjng) and Stage-A (abcdd497) import paths cleanly.
-"$TRAIN_PY" -c '
+# Resolve imports outside the calling checkout.
+cd "$WORKDIR"
+PYTHONPATH="$REPO" "$TRAIN_PY" -c '
 import torch, vllm, trl
 assert torch.cuda.is_available(), "CUDA not available"
 print("GPU:", torch.cuda.get_device_name(0), "| torch:", torch.__version__, "| vllm:", vllm.__version__)
@@ -223,50 +233,23 @@ run_arm() {
     backup_results
 }
 
-# 1) W1 K4_L256_P256: matched A / B / C
-for s in A B C; do
-    run_arm "$s" "HPML_WORK/profiling/configs/smoke.json" "$W1_K4" 16 3 "$RUNS_DIR/w1-k4-${MODEL_TAG}-s${SEED}-${s}"
-done
-"$TRAIN_PY" -m HPML_WORK.profiling.plot \
-    "$RUNS_DIR/w1-k4-${MODEL_TAG}-s${SEED}-A" "$RUNS_DIR/w1-k4-${MODEL_TAG}-s${SEED}-B" "$RUNS_DIR/w1-k4-${MODEL_TAG}-s${SEED}-C" \
-    --output-dir "$RUNS_DIR/compare-w1-k4-${MODEL_TAG}-s${SEED}"
-
-# 2) W1 K8_L256_P256: B vs C (longer tool chain)
-for s in B C; do
-    run_arm "$s" "HPML_WORK/profiling/configs/smoke.json" "$W1_K8" 12 2 "$RUNS_DIR/w1-k8-${MODEL_TAG}-s${SEED}-${s}"
-done
-"$TRAIN_PY" -m HPML_WORK.profiling.plot \
-    "$RUNS_DIR/w1-k8-${MODEL_TAG}-s${SEED}-B" "$RUNS_DIR/w1-k8-${MODEL_TAG}-s${SEED}-C" \
-    --output-dir "$RUNS_DIR/compare-w1-k8-${MODEL_TAG}-s${SEED}"
-
-# 3) W2 K3_top1: matched A / B / C (aligned with PR #1 W2 cell)
-for s in A B C; do
-    run_arm "$s" "HPML_WORK/profiling/configs/w2.json" "$W2_K3_T1" 16 3 "$RUNS_DIR/w2-k3-top1-${MODEL_TAG}-s${SEED}-${s}"
-done
-"$TRAIN_PY" -m HPML_WORK.profiling.plot \
-    "$RUNS_DIR/w2-k3-top1-${MODEL_TAG}-s${SEED}-A" "$RUNS_DIR/w2-k3-top1-${MODEL_TAG}-s${SEED}-B" "$RUNS_DIR/w2-k3-top1-${MODEL_TAG}-s${SEED}-C" \
-    --output-dir "$RUNS_DIR/compare-w2-k3-top1-${MODEL_TAG}-s${SEED}"
-
-# 4) W3 MuSiQue K2_top3: matched A / B / C (real-world multi-hop QA)
-for s in A B C; do
-    run_arm "$s" "HPML_WORK/profiling/configs/w3.json" "$W3_K2_T3" 16 3 "$RUNS_DIR/w3-k2-top3-${MODEL_TAG}-s${SEED}-${s}"
-done
-"$TRAIN_PY" -m HPML_WORK.profiling.plot \
-    "$RUNS_DIR/w3-k2-top3-${MODEL_TAG}-s${SEED}-A" "$RUNS_DIR/w3-k2-top3-${MODEL_TAG}-s${SEED}-B" "$RUNS_DIR/w3-k2-top3-${MODEL_TAG}-s${SEED}-C" \
-    --output-dir "$RUNS_DIR/compare-w3-k2-top3-${MODEL_TAG}-s${SEED}"
-
-# Optional long-context sweep (set RUN_LONG_CONTEXT=1)
-if [ "$RUN_LONG_CONTEXT" = "1" ]; then
-    for s in B C; do
-        run_arm "$s" "HPML_WORK/profiling/configs/smoke.json" "$W1_K4_LONG" 12 2 "$RUNS_DIR/w1-k4-l1024-${MODEL_TAG}-s${SEED}-${s}"
-        run_arm "$s" "HPML_WORK/profiling/configs/w2.json" "$W2_K3_T3" 12 2 "$RUNS_DIR/w2-k3-top3-${MODEL_TAG}-s${SEED}-${s}"
+run_cell() {
+    local stem="$1" config="$2" cell="$3" steps="$4" warmup="$5"
+    local prefix="${stem}-${MODEL_TAG}-s${SEED}" stage
+    for stage in A B C; do
+        run_arm "$stage" "HPML_WORK/profiling/configs/$config.json" "$cell" "$steps" "$warmup" "$RUNS_DIR/$prefix-$stage"
     done
-    "$TRAIN_PY" -m HPML_WORK.profiling.plot \
-        "$RUNS_DIR/w1-k4-l1024-${MODEL_TAG}-s${SEED}-B" "$RUNS_DIR/w1-k4-l1024-${MODEL_TAG}-s${SEED}-C" \
-        --output-dir "$RUNS_DIR/compare-w1-k4-l1024-${MODEL_TAG}-s${SEED}"
-    "$TRAIN_PY" -m HPML_WORK.profiling.plot \
-        "$RUNS_DIR/w2-k3-top3-${MODEL_TAG}-s${SEED}-B" "$RUNS_DIR/w2-k3-top3-${MODEL_TAG}-s${SEED}-C" \
-        --output-dir "$RUNS_DIR/compare-w2-k3-top3-${MODEL_TAG}-s${SEED}"
+    "$TRAIN_PY" -m HPML_WORK.profiling.plot "$RUNS_DIR/$prefix-"{A,B,C} \
+        --output-dir "$RUNS_DIR/compare-$prefix"
+}
+
+run_cell w1-k4 smoke "$W1_K4" 16 3
+run_cell w1-k8 smoke "$W1_K8" 12 2
+run_cell w2-k3-top1 w2 "$W2_K3_T1" 16 3
+run_cell w3-k2-top3 w3 "$W3_K2_T3" 16 3
+if [ "$RUN_LONG_CONTEXT" = "1" ]; then
+    run_cell w1-k4-l1024 smoke "$W1_K4_LONG" 12 2
+    run_cell w2-k3-top3 w2 "$W2_K3_T3" 12 2
 fi
 
 echo "=== [5/5] Summary Table & Archive ==="

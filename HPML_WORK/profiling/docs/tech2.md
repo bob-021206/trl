@@ -20,7 +20,7 @@ The results below use Qwen3-0.6B BF16, rank-8 LoRA, vLLM 0.32.0, and one RTX 506
 
 ## Qwen3-1.7B on NVIDIA L4 (24 GB): W1 / W2 / W3 and long context
 
-To eliminate laptop/WSL memory contention and evaluate larger model quality across all three team workloads, we ran 18 benchmark arms using `Qwen/Qwen3-1.7B` (revision `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e`), BF16, rank-8 LoRA, vLLM 0.32.0 (CUDA 13.0), `vllm_gpu_memory_utilization=0.45`, seed 0, and 32 held-out evaluation prompts on Linux with NVIDIA L4 GPUs (24 GB). Stage A used `abcdd497` (per-turn sleep); Stages B and C used `65b3cc33` (native `GRPOConfig.vllm_enable_prefix_caching` and `vllm/prefix_cache_*` trainer metrics). All 18 runs passed with zero lifecycle mismatches and ~13.94–14.36 GiB peak device memory.
+We ran six workloads across three stages with Qwen3-1.7B (`70d244cc86ccca08cf5af4e1e306ecf908b1ad5e`), BF16, rank-8 LoRA, vLLM 0.32.0 (CUDA 13.0), a 0.45 vLLM memory fraction, seed 0 and 32 held-out prompts per workload. Stage A used TRL `abcdd497`. Stages B and C and the shared benchmark harness used `65b3cc33`. All 18 runs passed with zero lifecycle mismatches and ~13.94–14.36 GiB peak device memory.
 
 | Workload | Stage | Syncs / rollout | Step p50 (s) | Rollout p50 (s) | Chains / min | Follow-up hit | Held-out acc (n=32) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -31,13 +31,16 @@ To eliminate laptop/WSL memory contention and evaluate larger model quality acro
 | W2 `K3_top3` | A / B / **C** | 4.00 / 1.00 / **1.00** | 16.545 / 14.363 / **12.439** | 6.932 / 4.484 / **2.808** | 5.73 / 5.78 / **7.24** | 0% / 0% / **79.4%** | 0.0% / 0.0% / 0.0% |
 | W3 `K2_top3` (MuSiQue) | A / B / **C** | 2.23 / 1.00 / **1.00** | 5.342 / 4.595 / **4.290** | 2.620 / 1.792 / **1.605** | 5.57 / 7.52 / **8.15** | 0% / 0% / **72.2%** | 12.5% / 15.6% / **15.6%** |
 
-- **Clean phase attribution:** Across all four A/B/C groups, training time (`policy_logprob` + forward + backward) remained invariant (within 0.06 s). Tech 1 (A → B) removed repeated weight sync/sleep overhead (e.g., `7.36 → 0.70 s` on W1 K=8), and Tech 2 (B → C) cut vLLM generation time by **18.3%–54.4%**.
+- **Phase times.** Across six workloads, mean generation time (`engine_generate`) fell by **18.2%–54.4%** from B to C. Training time sums `policy_logprob`, `loss_forward` and `backward`. The largest within-workload difference across A/B/C was **0.393 s** on W1 K4 L1024 (15.341 / 15.181 / 14.949 s). On W1 K8, combined sync, wake and sleep time fell from 7.36 to 0.70 s from A to B.
 - **Scaling with chain and context length:** On W1 K=8 (identical 7,872 generated tokens across A, B, and C), A → C achieved **1.76×** full-step speedup (**3.13×** rollout, **+77.3%** chain throughput). On long-context cells (`W1 K4_L1024` and `W2 K3_top3`), pure APC sped up rollouts by **1.91×** and **1.60×** (**1.18×** and **1.15×** full-step as training compute takes a larger share).
-- **Task quality preservation:** On W2 `K3_top1` (25.0% → 25.0% → 28.1%) and real-world W3 MuSiQue (12.5% → 15.6% → 15.6%), enabling Tech 1 + Tech 2 caused zero held-out accuracy degradation.
+- **Answer quality.** Stage C matched Stage B on five workloads and answered one additional W2 top1 question correctly. With 32 prompts per setting and several zero scores, these runs cannot establish equivalent quality.
 
-Stage A for W1 K4 L1024 and W2 K3 top3 ran on a different L4. Only the GPU UUID differed in the comparison inputs. Treat A comparisons for these cells as cross-device. Both scored 0/32 in all three stages.
+[Phase data](tech2-phases.csv) gives mean exclusive host seconds per measured step from `summary.json`. The table above reports medians. Join on `run` with [benchmark results](tech2-results.csv) for syncs, generation calls and lifecycle mismatches. Blank fields indicate unavailable measurements.
 
-- [GPU utilization](tech2-gpu.csv) covers only these two Stage A runs. NVML sampled the device every 500 ms during steps 3–12. Weight each step by sample count to get 95.54% and 93.48%, respectively.
+Stage A for W1 K4 L1024 and W2 top3 ran on a different L4. These cross-device comparisons have different comparison keys. Recomputing the keys after replacing the UUID in `gpu_inventory` with `GPU-REDACTED` gives identical keys within each workload. The CSV preserves both keys and a hash of the device UUID.
+
+- [Original Stage A telemetry](tech2-gpu.csv) covers those two runs. NVML sampled every 500 ms during steps 3–12. Weighting step means by sample count gives 95.54% and 93.48%, respectively.
+- [Separate utilization runs](tech2-utilization.csv) cover six same-device A/B/C groups (U01–U18). Each row summarizes device-wide samples during measured steps. Each console logged a CUDA invalid argument at `cumem_allocator.cpp:249` after printing metrics, despite exit code 0 and no lifecycle mismatches. The cause remains unresolved. The timing table above uses the original benchmarks.
 - [W1 K8 turn data](tech2-turns.csv) reports median engine time and token totals across ten steps. Call 9 generates the final answer.
 - [Profiler data](tech2-profiling.csv) separates P01–P03 (W1 K8), P04–P05 (W2 top3), P06–P07 (W3), and P08–P09 (W1 K4 L1024 full and adaptive). Compare `engine_generate_kernel_sum_ms` within traces and use unprofiled benchmarks for step times.
 
@@ -59,7 +62,9 @@ The adaptive suite fixed capacity at 16,384 KV slots. Each pair compares full ba
 
 At G=2, adaptive scheduling reduced evictions but increased rollout time. Fixed batches of four also eliminated W1 preemptions at 82.56 s/step. At G=8, adaptive kept all 16 trajectories together while static auto split them into pairs (87.74 s/step). Generated token counts varied across runs. These short trials do not establish a general throughput gain.
 
-Across five measured W1 K4 L1024 steps at G=2, full, fixed-four and adaptive used 26, 100 and 360 generation calls respectively for 80 trajectories each.
+[Batch sizes by step](tech2-adaptive-steps.csv) include the three warmups. The table collapses consecutive repeats. The first three W1 adaptive sizes (16, 8, 4) occurred during warmup.
+
+Across five measured W1 K4 L1024 steps at G=2, full, fixed-four and adaptive used 26, 100 and 360 generation calls respectively for 80 trajectories each. See `generation_calls` in the `l4_adaptive_kv` rows. P08 and P09 were separate six-step profiler runs.
 
 The [CSV](tech2-results.csv) includes all 17 batching runs. Adaptive rows use the benchmark log and HTML reports. The memory fraction was absent from these records, so that field is blank. Run [static](../run_colab_planb_kv_microbatch.sh) and [adaptive](../run_colab_adaptive_kv.sh) suites separately using the source revisions recorded in the CSV.
 
@@ -140,5 +145,11 @@ for variant in awake_cache awake; do
 done
 
 # Qwen3-1.7B W1 / W2 / W3 + long-context suite on 24 GB Linux GPU (e.g., Colab L4):
-RUN_LONG_CONTEXT=1 bash HPML_WORK/profiling/run_colab_4b_w1_w3.sh
+WORKDIR=/content/l4-repro DRIVE_BACKUP_DIR=/content/drive/MyDrive/l4-repro \
+  MODEL_SIZE=1.7b RUN_LONG_CONTEXT=1 BENCHMARK_COMMIT=65b3cc3361e4730b8bd971357830f727e92c92a3 \
+  bash HPML_WORK/profiling/run_colab_4b_w1_w3.sh
 ```
+
+Use a fresh work directory on one L4. The runner uses the pinned harness and a separate Stage A worktree. With long context enabled it runs and plots all three stages for all six workloads, including W1 K8, W1 K4 L1024 and W2 K3 top3. Reusing a directory skips completed arms and can mix devices after a runtime change.
+
+To rebuild the published figure from the CSVs, run `python HPML_WORK/profiling/plot_tech2_l4.py` with Matplotlib installed. It also prints the maximum training-time spread and the range of generation-time savings.
