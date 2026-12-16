@@ -1,0 +1,19 @@
+id,workload,stage,seed,measured_steps,samples,gpu_utilization_percent_mean,gpu_utilization_percent_peak,memory_used_mib_peak,power_draw_w_mean,step_median_ms,comparison_key,exit_code,lifecycle_mismatches,cuda_log_lines,gpu_uuid_hash
+U01,w1-k8,A,0,10,457,90.08971553610503,100.0,14274.875,66.02311378555798,23014.484586500002,dde7839b3d6d4273,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],e3d65b11dee0a9eb
+U02,w1-k8,B,0,10,330,97.9121212121212,100.0,14698.875,70.95936363636363,16671.769732,dde7839b3d6d4273,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],e3d65b11dee0a9eb
+U03,w1-k8,C,0,10,256,97.30859375,100.0,14700.875,70.7304921875,12953.5165625,dde7839b3d6d4273,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],e3d65b11dee0a9eb
+U04,w2-k3-top3,A,0,10,333,93.78378378378379,100.0,14276.875,68.23178078078078,16274.1703295,ce667bb271c23b04,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],e3d65b11dee0a9eb
+U05,w2-k3-top3,B,0,10,288,97.35069444444444,100.0,14702.9375,70.93762847222222,13746.403721499999,ce667bb271c23b04,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],e3d65b11dee0a9eb
+U06,w2-k3-top3,C,0,10,256,96.71875,100.0,14700.875,70.6331171875,12790.451881,ce667bb271c23b04,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],e3d65b11dee0a9eb
+U07,w3-k2-top3,A,0,13,137,89.15328467153284,100.0,14274.875,64.7897591240876,5344.81812,8898803d2c80ebdd,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U08,w3-k2-top3,B,0,13,127,90.22834645669292,100.0,14698.875,68.4983779527559,4513.862539,8898803d2c80ebdd,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U09,w3-k2-top3,C,0,13,117,93.05982905982906,100.0,14698.875,68.54792307692308,4098.122957,8898803d2c80ebdd,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U10,w1-k4-l1024,A,0,10,516,94.52906976744185,100.0,14272.875,68.32396124031008,26506.4361455,3e5e5f64cd618361,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U11,w1-k4-l1024,B,0,10,452,98.27212389380531,100.0,14696.9375,70.86044026548673,23373.7941815,3e5e5f64cd618361,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U12,w1-k4-l1024,C,0,10,388,97.71649484536083,100.0,14696.875,71.06338402061856,19693.878495999998,3e5e5f64cd618361,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U13,w1-k4,A,0,13,278,89.12589928057554,100.0,14274.875,63.65408992805755,10769.088536,555da4e522ce6c50,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U14,w1-k4,B,0,13,195,95.26666666666667,100.0,14698.875,69.59113846153846,7632.959337,555da4e522ce6c50,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U15,w1-k4,C,0,13,168,94.0,100.0,14698.875,69.24092857142857,6501.121268,555da4e522ce6c50,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U16,w2-k3-top1,A,0,13,273,88.68131868131869,100.0,14274.875,65.11672893772894,9682.823568,923e7286e2a36391,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U17,w2-k3-top1,B,0,13,202,94.43564356435644,100.0,14698.9375,69.97444554455446,7156.694399,923e7286e2a36391,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
+U18,w2-k3-top1,C,0,13,180,94.47222222222223,100.0,14700.875,69.65826666666666,6219.370385,923e7286e2a36391,0,0,['CUDA Error: invalid argument at /workspace/csrc/cumem_allocator.cpp:249'],5aed8fcba6e681cc
