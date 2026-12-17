@@ -20,7 +20,7 @@ This repository is a fork of [Hugging Face TRL](https://github.com/huggingface/t
 
 ### Contribution Statements
 
-- **Mingjing Yi:** I implemented Tech 2 (native vLLM automatic prefix caching control and per-rollout cache/KV telemetry) and exploratory KV-aware rollout micro-batching (fixed, static `"auto"`, and eviction/preemption-driven `"adaptive"` modes) in TRL's colocated `VLLMGeneration`, `GRPOConfig`, and `GRPOTrainer`, along with unit tests in `tests/test_vllm_prefix_caching.py` (PRs #3–#5). I also ran and compiled the Qwen3-0.6B weight-freshness check, the Qwen3-1.7B L4 Stage A/B/C benchmarks across W1–W3, and the KV-pressure micro-batching experiments in `HPML_WORK/profiling/docs/tech2.md`.
+- **Mingjing Yi:** Tech 2 (KV prefix caching) & evaluation: native vLLM prefix caching flag, per-rollout hit-rate and V1 eviction/preemption telemetry in TRL; exact weight-sync cache invalidation check; 0.6B/1.7B A/B/C, KV pressure, and W1–W3 benchmarks; exploratory KV-aware rollout micro-batching (static & adaptive) (PR #3, #4, #5).
 - **Ann Zhang:** [TODO: add contribution statement]
 - **Yidan Wang:** I built the benchmark datasets for multi-turn tool-calling GRPO training. I wrote a chain-arithmetic generator with fixed turns and lengths so all configurations ran on the same workload, implemented the tool environment and reward, and added data checks. I also prepared multi-hop retrieval and MuSiQue candidates.
 - **Binyan Sun:** I identified and addressed redundant weight reloading between tool-calling turns in multi-turn GRPO training. I implemented rollout-level sleep management in TRL’s vLLM integration to keep inference weights resident across turns and release GPU memory before training resumes.
