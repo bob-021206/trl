@@ -8,7 +8,7 @@ set -euo pipefail
 # Safe to re-run: completed runs (with summary.json) are skipped automatically.
 
 REPO_URL="${REPO_URL:-https://github.com/bob-021206/trl.git}"
-BRANCH="${BRANCH:-feat/mingjng}"
+BRANCH="${BRANCH:-main}"
 WORKDIR="${WORKDIR:-/content}"
 REPO="$WORKDIR/trl"
 RUNS_DIR="${RUNS_DIR:-$WORKDIR/hpml_1.7b_planb_runs}"
@@ -72,7 +72,7 @@ fi
 "$TRAIN_PY" -c '
 import torch, vllm, trl
 from trl import GRPOConfig
-assert "vllm_rollout_micro_batch_size" in GRPOConfig.__dataclass_fields__, "Need latest feat/mingjng TRL"
+assert "vllm_rollout_micro_batch_size" in GRPOConfig.__dataclass_fields__, "Need TRL with KV-aware rollout micro-batching (PR #3+)"
 print("Verified TRL:", trl.__file__, "| GPU:", torch.cuda.get_device_name(0), "| vLLM:", vllm.__version__)
 '
 

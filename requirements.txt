@@ -1,0 +1,40 @@
+# Pinned Python dependencies for the GPU training / benchmarking environment
+# used for the reported Qwen3-1.7B NVIDIA L4 (24 GB, CUDA 13.0) results.
+#
+# Recommended setup on a fresh Linux machine (creates both the GPU training venv
+# and the separate CPU data-generation venv):
+#   bash HPML_WORK/profiling/prep.sh
+#
+# Manual installation (Linux x86_64, Python 3.12, CUDA 13.0):
+#   python -m venv .venv && source .venv/bin/activate
+#   pip install --upgrade pip
+#   pip install -r requirements.txt
+#
+# For CUDA 12.9 drivers, install the CUDA 12.9 PyTorch + vLLM wheels first
+# (see HPML_WORK/linux/scripts/setup_issue7429_linux.sh):
+#   pip install "torch==2.13.0" --index-url https://download.pytorch.org/whl/cu129
+#   pip install "https://github.com/vllm-project/vllm/releases/download/v0.32.0/vllm-0.32.0%2Bcu129-cp38-abi3-manylinux_2_28_x86_64.whl" \
+#       --extra-index-url https://download.pytorch.org/whl/cu129
+#   pip install -r requirements.txt
+#
+# Note: Dataset generation (HPML_WORK/data_prepare/) uses a separate CPU-only
+# pinned environment (transformers==5.22.2) so token counts match exactly:
+#   HPML_WORK/data_prepare/requirements.txt
+
+# Core inference and training stack
+torch==2.13.0
+vllm==0.32.0
+transformers==5.19.0
+tokenizers==0.23.3
+peft==0.21.2
+accelerate==1.16.0
+datasets==5.2.0
+safetensors==0.8.0
+
+# This TRL fork (editable install with PEFT extra)
+-e .[peft]
+
+# Workload retrieval (W2/W3) and profiling / plotting helpers
+bm25s==0.3.16
+matplotlib>=3.9
+nvidia-ml-py>=12.560.30
