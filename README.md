@@ -291,8 +291,6 @@ python -m HPML_WORK.profiling.plot HPML_WORK/profiling/runs/w1-k8-{A,B,C} \
 
 ## 9. AI Use Disclosure
 
-> *[TODO: Team — please review this table before final submission, add any other AI tools used for debugging/editing (including this session if applicable), and copy the exact same block into the final report appendix per Section 9 of the submission instructions.]*
-
 **Did your team use any AI tool in this project?**
 
 - [ ] No, we did not use any AI tool.
@@ -321,4 +319,4 @@ Released under the Apache-2.0 License, inherited from TRL. See [`LICENSE`](LICEN
 }
 ```
 
-**Contact:** open a GitHub Issue or email [team contact].
+**Contact:** open a GitHub Issue.
