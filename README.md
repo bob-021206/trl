@@ -24,7 +24,7 @@ This repository is a fork of [Hugging Face TRL](https://github.com/huggingface/t
 - **Ann Zhang:** Profiling and benchmarking: reusable GRPO evaluation harness, PyTorch Profiler and Nsight Systems integration, rollout and step latency instrumentation, throughput and GPU memory tracking, automated performance visualization.
 - **Yidan Wang:** I built the benchmark datasets for multi-turn tool-calling GRPO training. I wrote a chain-arithmetic generator with fixed turns and lengths so all configurations ran on the same workload, implemented the tool environment and reward, and added data checks. I also prepared multi-hop retrieval and MuSiQue candidates.
 - **Binyan Sun:** I identified and addressed redundant weight reloading between tool-calling turns in multi-turn GRPO training. I implemented rollout-level sleep management in TRL’s vLLM integration to keep inference weights resident across turns and release GPU memory before training resumes.
-- **Yuyun Zhou:** [TODO: add contribution statement]
+- **Yuyun Zhou:** Training pipeline and integration: Linux/Windows GPU environment setup and dependency checks; baseline GRPO training runs and reproduction of issue #7428 with vLLM live benchmark; Insomnia Slurm job, Qwen3 model setup, initial benchmark visualization, and initial bottleneck diagnose.
 
 ## Submission Links
 
