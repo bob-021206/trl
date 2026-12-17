@@ -82,6 +82,6 @@ All work was merged into `main` of this fork through pull requests.
 | [#3](https://github.com/bob-021206/trl/pull/3) | `feat/mingjng` | Mingjing Yi | Tech 2: prefix caching flag and metrics, KV-aware micro-batching, and the main benchmark results |
 | [#4](https://github.com/bob-021206/trl/pull/4) | `feat/mingjng-l4-results` | Mingjing Yi | Remaining L4 Stage A benchmarks, batching trials and profiling data |
 | [#5](https://github.com/bob-021206/trl/pull/5) | `feat/mingjng-l4-evidence` | Mingjing Yi | Corrected L4 phase ranges and reproduced all six Stage A/B/C comparisons |
-| [#PR_NUMBER] | `final-submission` | All members | Submission README and this file, pinned `requirements.txt`, headline L4 config, `deliverables/`, run-script branch fixes, and contribution statements |
+| [#6](https://github.com/bob-021206/trl/pull/6) | `final-submission` | All members | Submission README and this file, pinned `requirements.txt`, headline L4 config, `deliverables/`, run-script branch fixes, and contribution statements |
 
 For the measured results of each change, see the main [README](README.md) and [`HPML_WORK/profiling/docs/tech2.md`](HPML_WORK/profiling/docs/tech2.md).
