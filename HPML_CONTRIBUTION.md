@@ -4,7 +4,7 @@ This repository is a fork of [huggingface/trl](https://github.com/huggingface/tr
 
 - **Fork point:** upstream commit [`e29597af`](https://github.com/huggingface/trl/commit/e29597af) ("Filter zero-advantage groups in AsyncGRPO (#7609)", 2026-10-28). Everything before it is upstream TRL.
 - **Full diff of our work:** [`e29597af...main`](https://github.com/bob-021206/trl/compare/e29597af...main)
-- **Size:** 15 files changed in the library and its tests (+1,257 / -68 lines), and 88 new files under [`HPML_WORK/`](HPML_WORK/) (+9,172 lines).
+- **Size:** 13 files changed in `trl/` and `tests/` (+1,252 / -68 lines), 89 new files under [`HPML_WORK/`](HPML_WORK/) (+9,191 lines), and 7 files at the repository root (submission README, requirements, packaging and ignore rules).
 
 Everything else in the repository (the rest of `trl/`, `tests/`, `docs/`, `examples/`, `scripts/`, `docker/` and so on) is unchanged upstream TRL.
 
@@ -46,8 +46,12 @@ When many long trajectories run at once they can exceed the KV cache and cause e
 | [`trl/trainer/grpo_trainer.py`](trl/trainer/grpo_trainer.py) | `_resolve_rollout_micro_batch_size()`, `_update_adaptive_rollout_micro_batch_size()`, the depth-first micro-batched tool loop, and the `vllm/rollout_micro_batch_size` metric. |
 | [`tests/test_vllm_prefix_caching.py`](tests/test_vllm_prefix_caching.py) | Config validation, `"auto"` sizing, the adaptive controller driven by KV telemetry, and micro-batching with stateful environments. |
 
-### Housekeeping
+### Repository root
 
+- [`README.md`](README.md): replaced with the HPML submission README. The original TRL README is kept unchanged as [`README_TRL.md`](README_TRL.md).
+- [`HPML_CONTRIBUTION.md`](HPML_CONTRIBUTION.md): this file.
+- [`requirements.txt`](requirements.txt): pinned GPU environment used for the reported L4 results (PyTorch 2.13.0, vLLM 0.32.0, Transformers 5.19.0, PEFT 0.21.2), with this fork installed in editable mode.
+- [`deliverables/`](deliverables/): final report and presentation.
 - [`pyproject.toml`](pyproject.toml): allow `print` (Ruff `T201`) in `HPML_WORK/**.py` experiment scripts.
 - [`.gitignore`](.gitignore): ignore local virtual environments and downloaded `models/`.
 
@@ -63,7 +67,7 @@ Nothing in `HPML_WORK/` exists upstream. All of it is ours.
 | [`HPML_WORK/data_prepare/`](HPML_WORK/data_prepare/) | Generators, tool environments, rewards and checks for the W1 chain-arithmetic, W2 multi-hop retrieval and W3 MuSiQue workloads | Yidan Wang (#2) |
 | [`HPML_WORK/profiling/`](HPML_WORK/profiling/) | Profiling harness: phase instrumentation, memory tracking, PyTorch profiler and Nsight capture, run matrix, summaries and plots | Ann Zhang (#2) |
 | [`HPML_WORK/benchmark_7428/`](HPML_WORK/benchmark_7428/) | Multi-turn benchmark for Tech 1, with correctness and live runs, aggregation and plots | Binyan Sun (#1) |
-| [`HPML_WORK/profiling/`](HPML_WORK/profiling/) (Tech 2 additions): `prefix_replay.py`, `run_colab_*.sh`, `plot_tech2_l4.py`, [`docs/tech2.md`](HPML_WORK/profiling/docs/tech2.md) and its CSVs and figures | Prefix-replay benchmark, KV-pressure and micro-batching experiments, L4 Stage A/B/C results and their write-up | Mingjing Yi (#3, #4, #5) |
+| [`HPML_WORK/profiling/`](HPML_WORK/profiling/) (Tech 2 additions): `prefix_replay.py`, `run_colab_*.sh`, `plot_tech2_l4.py`, [`docs/tech2.md`](HPML_WORK/profiling/docs/tech2.md) and its CSVs and figures, and the headline config [`configs/l4_w1_k8_1.7b.json`](HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json) | Prefix-replay benchmark, KV-pressure and micro-batching experiments, L4 Stage A/B/C results and their write-up | Mingjing Yi (#3, #4, #5, `final-submission`) |
 
 ---
 
@@ -78,5 +82,6 @@ All work was merged into `main` of this fork through pull requests.
 | [#3](https://github.com/bob-021206/trl/pull/3) | `feat/mingjng` | Mingjing Yi | Tech 2: prefix caching flag and metrics, KV-aware micro-batching, and the main benchmark results |
 | [#4](https://github.com/bob-021206/trl/pull/4) | `feat/mingjng-l4-results` | Mingjing Yi | Remaining L4 Stage A benchmarks, batching trials and profiling data |
 | [#5](https://github.com/bob-021206/trl/pull/5) | `feat/mingjng-l4-evidence` | Mingjing Yi | Corrected L4 phase ranges and reproduced all six Stage A/B/C comparisons |
+| [#PR_NUMBER] | `final-submission` | Binyan Sun, Mingjing Yi, Yidan Wang | Submission README and this file, pinned `requirements.txt`, headline L4 config, `deliverables/`, run-script branch fixes, and contribution statements |
 
 For the measured results of each change, see the main [README](README.md) and [`HPML_WORK/profiling/docs/tech2.md`](HPML_WORK/profiling/docs/tech2.md).

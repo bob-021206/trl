@@ -148,7 +148,7 @@ The repository keeps TRL's own root layout. The course's required folders map as
 ### 6.1 Environment
 
 ```bash
-git clone --branch final-submission https://github.com/bob-021206/trl.git
+git clone https://github.com/bob-021206/trl.git
 cd trl
 python -m venv .venv && source .venv/bin/activate
 pip install --upgrade pip
@@ -174,14 +174,14 @@ The data is not committed (~264 MB). W1 and W2 are generated locally; W3 is down
 The A/B/C suite runs the baseline (A) from a worktree at `abcdd497`, and B and C from this repository:
 
 ```bash
-BRANCH=final-submission WORKDIR=$HOME/hpml RUN_LONG_CONTEXT=1 bash HPML_WORK/profiling/run_colab_4b_w1_w3.sh
+BRANCH=main WORKDIR=$HOME/hpml RUN_LONG_CONTEXT=1 bash HPML_WORK/profiling/run_colab_4b_w1_w3.sh
 ```
 
 Micro-batching suites (16 trajectories/step under a tight KV budget):
 
 ```bash
-BRANCH=final-submission WORKDIR=$HOME/hpml bash HPML_WORK/profiling/run_colab_planb_kv_microbatch.sh   # static
-BRANCH=final-submission WORKDIR=$HOME/hpml bash HPML_WORK/profiling/run_colab_adaptive_kv.sh           # adaptive
+BRANCH=main WORKDIR=$HOME/hpml bash HPML_WORK/profiling/run_colab_planb_kv_microbatch.sh   # static
+BRANCH=main WORKDIR=$HOME/hpml bash HPML_WORK/profiling/run_colab_adaptive_kv.sh           # adaptive
 ```
 
 A single arm can be run directly with the harness (see the [profiling README](HPML_WORK/profiling/README.md#2-run-the-harness)):
@@ -227,7 +227,7 @@ These commands reproduce the `W1 K8_L256_P256` Stage A / B / C headline result i
 
 ```bash
 # 1. Clone, install the pinned GPU environment, and generate only the W1 K8 cell
-git clone --branch final-submission https://github.com/bob-021206/trl.git && cd trl
+git clone https://github.com/bob-021206/trl.git && cd trl
 python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
 python3 -m venv .venv-data && .venv-data/bin/pip install -r HPML_WORK/data_prepare/requirements.txt
 .venv-data/bin/python HPML_WORK/data_prepare/w1_generate.py --K 8 --L-obs 256 --P 256 --num-samples 512 --seed 0
