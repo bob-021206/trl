@@ -1,234 +1,322 @@
-# TRL - Transformers Reinforcement Learning
+# HPML Final Project: Faster Multi-Turn Tool-Calling GRPO with Colocated vLLM
 
-<div style="text-align: center">
-    <picture>
-        <source media="(prefers-color-scheme: light)" srcset="https://huggingface.co/datasets/trl-lib/documentation-images/resolve/main/trl_banner_light.png">
-        <img src="https://huggingface.co/datasets/trl-lib/documentation-images/resolve/main/trl_banner_dark.png" alt="TRL Banner">
-    </picture>
-</div>
+> **Course:** COMS 6998 High Performance Machine Learning, Columbia University
+> **Semester:** Fall 2026
+> **Instructor:** Dr. Kaoutar El Maghraoui
 
-<hr> <br>
+This repository is a fork of [Hugging Face TRL](https://github.com/huggingface/trl). Our changes to the library are in `trl/` and `tests/`; our profiling harness, workloads and experiment scripts are in [`HPML_WORK/`](HPML_WORK/). The original TRL README is kept as [`README_TRL.md`](README_TRL.md). For a file-by-file list of our changes relative to upstream TRL, see [`HPML_CONTRIBUTION.md`](HPML_CONTRIBUTION.md).
 
-<h3 align="center">
-    <p>A comprehensive library to post-train foundation models</p>
-</h3>
+---
 
-<p align="center">
-    <a href="https://github.com/huggingface/trl/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/huggingface/trl.svg?color=blue"></a>
-    <a href="https://huggingface.co/docs/trl/index"><img alt="Documentation" src="https://img.shields.io/website?label=documentation&url=https%3A%2F%2Fhuggingface.co%2Fdocs%2Ftrl%2Findex&down_color=red&down_message=offline&up_color=blue&up_message=online"></a>
-    <a href="https://github.com/huggingface/trl/releases"><img alt="GitHub release" src="https://img.shields.io/github/release/huggingface/trl.svg"></a>
-    <a href="https://huggingface.co/trl-lib"><img alt="Hugging Face Hub" src="https://img.shields.io/badge/🤗%20Hub-trl--lib-yellow"></a>
-</p>
+## Team Information
 
-## 🎉 What's New
+- **Team ID:** 13
+- **Members:**
+  - Mingjing Yi (my2931, GitHub: [@1mageYi](https://github.com/1mageYi)): Optimize KV Cache and do result analysis
+  - Ann Zhang (az2933, GitHub: [@MagicineMaker](https://github.com/MagicineMaker)): Profiling and benchmarking
+  - Yidan Wang (yw4636, GitHub: [@zoeyyy-wyd](https://github.com/zoeyyy-wyd)): Build datasets
+  - Binyan Sun (bs3654, GitHub: [@bob-021206](https://github.com/bob-021206)): Optimize the vLLM weight reload problem
+  - Yuyun Zhou (yz5186, GitHub: [@DelphZ](https://github.com/DelphZ)): Training Pipeline and Integration
 
-**🚀 Training on AMD GPUs:** TRL's trainers now run on [AMD Instinct GPUs](https://huggingface.co/docs/trl/amd_gpus) through PyTorch's ROCm build.
+### Contribution Statements
 
-**🔥 Beam:** Fine-tune [Beam](https://huggingface.co/reflection/Beam-1.0-501B-A23B) with [`SFTTrainer`](https://huggingface.co/docs/trl/sft_trainer) on a single node of 8 B300s. See the [LoRA example](https://github.com/huggingface/trl/tree/main/examples/sft_beam).
+- **Mingjing Yi:** Tech 2 (KV prefix caching) & evaluation: native vLLM prefix caching flag, per-rollout hit-rate and V1 eviction/preemption telemetry in TRL; exact weight-sync cache invalidation check; 0.6B/1.7B A/B/C, KV pressure, and W1–W3 benchmarks; exploratory KV-aware rollout micro-batching (static & adaptive) (PR #3, #4, #5).
+- **Ann Zhang:** Profiling and benchmarking: reusable GRPO evaluation harness, PyTorch Profiler and Nsight Systems integration, rollout and step latency instrumentation, throughput and GPU memory tracking, automated performance visualization.
+- **Yidan Wang:** I built the benchmark datasets for multi-turn tool-calling GRPO training. I wrote a chain-arithmetic generator with fixed turns and lengths so all configurations ran on the same workload, implemented the tool environment and reward, and added data checks. I also prepared multi-hop retrieval and MuSiQue candidates.
+- **Binyan Sun:** I identified and addressed redundant weight reloading between tool-calling turns in multi-turn GRPO training. I implemented rollout-level sleep management in TRL’s vLLM integration to keep inference weights resident across turns and release GPU memory before training resumes.
+- **Yuyun Zhou:** Training pipeline and integration: Linux/Windows GPU environment setup and dependency checks; baseline GRPO training runs and reproduction of issue #7428 with vLLM live benchmark; Insomnia Slurm job, Qwen3 model setup, initial benchmark visualization, and initial bottleneck diagnose.
 
-**🔥 Muse Spark Open:** Fine-tune [Muse Spark Open](https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B) with [`SFTTrainer`](https://huggingface.co/docs/trl/sft_trainer), sharded across your GPUs at load time. See the [8-node LoRA example](https://github.com/huggingface/trl/tree/main/examples/sft_muse_spark_open).
+## Submission Links
 
-**🚀 Training on AWS Trainium:** TRL's trainers now run on [AWS Trainium](https://huggingface.co/docs/trl/aws_trainium) through TorchNeuron, PyTorch's native Neuron backend.
+| Item | Link |
+| --- | --- |
+| GitHub repository | https://github.com/bob-021206/trl |
+| Experiment-tracking dashboard (public) | https://forge.coreweave.com/wandb/1mageyi/hpml-grpo-l4 |
+| Final report | [`deliverables/Team13_HPML_Final_Report.pdf`](deliverables/) |
+| Final presentation | [`deliverables/Team13_HPML_Final_Presentation.pptx`](deliverables/) |
 
-## Overview
+The report and presentation in `deliverables/` are the same files uploaded to CourseWorks.
 
-TRL is a cutting-edge library designed for post-training foundation models using advanced techniques like Supervised Fine-Tuning (SFT), Group Relative Policy Optimization (GRPO), and Direct Preference Optimization (DPO). Built on top of the [🤗 Transformers](https://github.com/huggingface/transformers) ecosystem, TRL supports a variety of model architectures and modalities, and can be scaled-up across various hardware setups.
+---
 
-## Highlights
+## 1. Problem Statement
 
-- **Trainers**: Various fine-tuning methods are easily accessible via trainers like [`SFTTrainer`](https://huggingface.co/docs/trl/sft_trainer), [`GRPOTrainer`](https://huggingface.co/docs/trl/grpo_trainer), [`DPOTrainer`](https://huggingface.co/docs/trl/dpo_trainer), [`KTOTrainer`](https://huggingface.co/docs/trl/kto_trainer) and more.
+We optimize **training**: GRPO reinforcement learning of LLM agents that call tools over several turns, using TRL's `GRPOTrainer` with colocated vLLM in sleep mode. In this setup each rollout alternates between vLLM generation and tool calls, and the stock trainer reloads the policy weights into vLLM and puts it back to sleep after **every turn**. It also re-prefills the whole growing conversation on every turn. Both costs grow with the number of tool calls, so multi-turn agent training is dominated by redundant work rather than useful compute. We target two bottlenecks: **repeated weight synchronization and wake/sleep (host and memory traffic)**, and **redundant prefill compute across turns**.
 
-- **Efficient and scalable**:
-  - Leverages [🤗 Accelerate](https://github.com/huggingface/accelerate) to scale from single GPU to multi-node clusters using methods like [DDP](https://pytorch.org/tutorials/intermediate/ddp_tutorial.html) and [DeepSpeed](https://github.com/deepspeedai/DeepSpeed).
-  - Full integration with [🤗 PEFT](https://github.com/huggingface/peft) enables training on large models with modest hardware via quantization and LoRA/QLoRA.
-  - Integrates [🦥 Unsloth](https://github.com/unslothai/unsloth) for accelerating training using optimized kernels.
+---
 
-- **Command Line Interface (CLI)**: A simple interface lets you fine-tune with models without needing to write code.
+## 2. Model and Setup
 
-## Installation
+- **Model:** Qwen3-1.7B (main results, revision `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e`), plus Qwen3-0.6B (`c1899de289a04d12100db370d81485cdf75e47ca`) and Qwen3-4B pilots; BF16 with rank-8 LoRA.
+- **Framework:** TRL `1.17.0.dev0` (this fork) `GRPOTrainer`, vLLM `0.32.0` in colocated sleep mode (`vllm_gpu_memory_utilization=0.45`), PyTorch `2.13.0`, Transformers `5.19.0`, PEFT `0.21.2`.
+- **Datasets** (generated by [`HPML_WORK/data_prepare`](HPML_WORK/data_prepare/README.md); not committed, about 264 MB):
+  - **W1 chain arithmetic** (generated): the model must call `get_op` exactly K times; K, tool-response length `L_obs` and system-prompt length `P` are controlled exactly.
+  - **W2 multi-hop retrieval** (generated 5,000-entity knowledge base): the model must call `search` exactly K times.
+  - **W3 MuSiQue** ([`dgslibisey/MuSiQue`](https://huggingface.co/datasets/dgslibisey/MuSiQue) validation split, CC BY 4.0): real multi-hop QA over each question's 20 paragraphs.
+  - Lengths are padded with WikiText-2 text (CC BY-SA 3.0).
+- **Changes from the upstream implementation** (in `trl/`, with tests in `tests/`):
+  - **Tech 1, keep vLLM awake for a whole rollout:** colocated vLLM syncs weights and sleeps once per rollout instead of once per turn ([`trl/generation/vllm_generation.py`](trl/generation/vllm_generation.py), [`tests/test_vllm_sleep.py`](tests/test_vllm_sleep.py)).
+  - **Tech 2, prefix caching across turns:** new `GRPOConfig.vllm_enable_prefix_caching` and per-rollout `vllm/prefix_cache_*` metrics in `GRPOTrainer` ([`tests/test_vllm_prefix_caching.py`](tests/test_vllm_prefix_caching.py)).
+  - **KV-aware rollout micro-batching (exploratory):** `GRPOConfig.vllm_rollout_micro_batch_size` = fixed size, `'auto'` (static KV-budget sizing) or `'adaptive'` (eviction/preemption-driven).
+- **Hardware:** main results on 1× NVIDIA L4 24 GB (Linux, Python 3.12, CUDA 13.0, PyTorch 2.13.0, vLLM 0.32.0). Pilots on 1× RTX A6000 48 GB (Python 3.12.3, CUDA 13.0, PyTorch 2.13.0, Transformers 5.19.0) and an RTX 5060 Laptop GPU.
 
-### Python Package
+---
 
-Install the library using `pip`:
+## 3. Baseline, Bottleneck and Optimizations
+
+- **Baseline (Stage A):** stock TRL behavior (`abcdd497`), which syncs weights and puts vLLM into level-2 sleep after every generation turn, with prefix caching off. On `W1 K8_L256_P256` (Qwen3-1.7B, 1× L4, 2 prompts × 2 generations/step), baseline median step latency is **22.74 s** (rollout **14.52 s**), throughput is **10.62 completed chains/min**, and each rollout performs **9** weight syncs.
+- **Bottleneck:**
+  - *Weight sync and wake/sleep.* The weights only change at the optimizer step, yet the baseline syncs and sleeps after every generation call. In [`tech2-phases.csv`](HPML_WORK/profiling/docs/tech2-phases.csv) on `W1 K8` Stage A, `sync_weights` (3.66 s) + `engine_wake` (2.70 s) + `engine_sleep` (1.00 s) total **7.36 s** mean per step (**32.6%** of the 22.60 s mean step).
+  - *Re-prefill of the growing conversation.* Each turn's prompt is the previous prompt plus one tool result, but without caching vLLM recomputes the whole prefix, so engine time per call grows with turn index. In [`tech2-turns.csv`](HPML_WORK/profiling/docs/tech2-turns.csv) on `W1 K8` Stage B, median engine time climbs from **471.5 ms** (call 1) to **1,105.9 ms** (call 8); with APC on (Stage C), call 8 drops to **467.1 ms** (−57.8%) with **94.2%** of prompt tokens cached (89,600 / 95,138).
+
+| Hypothesis | Optimization | Predicted effect | Measured effect |
+| --- | --- | --- | --- |
+| Weights change only once per optimizer step, so per-turn sync/sleep is redundant | **Tech 1:** keep vLLM awake for a whole rollout (Stage B) | Syncs per rollout fall from K+1 to 1; the sync/sleep phase shrinks by about the same ratio | On `W1 K8`, syncs fell **9 → 1**; mean sync+wake+sleep dropped **7.36 → 0.70 s** (−90.5%); median step dropped **22.74 → 16.33 s** |
+| Each turn's prompt is the previous prompt plus one tool result, so its prefix is already computed | **Tech 2:** vLLM automatic prefix caching (Stage C = B + APC) | Most follow-up prompt tokens hit the cache; per-call engine time stops growing with turn index | On `W1 K8`, **91.7%** mean follow-up cache hit rate (**94.2%** at call 8); generation kernel time **−41.2%** (`P02` vs `P03`); median step **16.33 → 12.89 s** (−21.1%); B→C throughput **+8.4% to +26.8%** across all 6 cells |
+| Under KV-cache pressure, splitting the rollout batch avoids evictions and preemptions | **KV-aware micro-batching** (static / adaptive) | Fewer evictions and preemptions, so faster rollouts | On `W1 K4_L1024` (16,384 KV slots, `B=16, G=2`), fixed-4 removed all **5** preemptions (**82.56 s** vs **82.17 s** full); adaptive (`16→8→4→2→1`) also hit 0 preemptions but slowed to **101.14 s** (**−16.0%** chains/min) due to **360** vs **26** generation calls. At `G=8` (high sharing), adaptive stayed at `16` (**75.31 s**) vs static `'auto'` splitting to `2` (**87.74 s**) |
+
+---
+
+## 4. Results Summary
+
+Baseline = Stage A, optimized = Stage C (Tech 1 + Tech 2). Headline cell: **Qwen3-1.7B, `W1 K8_L256_P256`, 1× NVIDIA L4 24 GB**.
+
+| Metric | Baseline (Stage A) | Optimized (Stage C) | Change | Source (run or file) |
+| --- | ---: | ---: | ---: | --- |
+| Held-out accuracy (n=32) | 0/32 (0.0%)\* | 0/32 (0.0%)\* | 0.0 pp | `tech2-results.csv` (`w1-k8-1.7b-s0-A`, `w1-k8-1.7b-s0-C`) |
+| Step latency (p50) | 22.74 s | 12.89 s | **1.76× faster (−43.3%)** | `tech2-results.csv` |
+| Rollout latency (p50) | 14.52 s | 4.63 s | **3.13× faster (−68.1%)** | `tech2-results.csv` |
+| Throughput (completed tool chains/min) | 10.62 | 18.83 | **+77.3%** | `tech2-results.csv` |
+| Peak device memory | 14.35 GiB | 14.36 GiB | +0.01 GiB | `tech2-results.csv` |
+
+\*Both Stage A and Stage C (and Stage B) scored 0/32 on strict final-answer exact match after 10–12 short RL steps, while completing all 8 tool calls on **31/32** held-out prompts in every stage (and generating the exact same 7,872 tokens during the 10 measured training steps).
+
+Stage A → C across all six L4 workloads (see [`tech2.md`](HPML_WORK/profiling/docs/tech2.md) for intermediate Stage B columns):
+
+| Workload | Step p50 A → C (speedup) | Rollout p50 A → C (speedup) | Chains/min A → C (B → C) | Held-out acc A → C |
+| --- | ---: | ---: | ---: | ---: |
+| W1 `K4_L256_P256` | 10.87 → 6.58 s (**1.65×**) | 7.06 → 2.65 s (**2.66×**) | 20.86 → 34.62 (+15.2%) | 0/32 → 0/32 |
+| W1 `K8_L256_P256` | 22.74 → 12.89 s (**1.76×**) | 14.52 → 4.63 s (**3.13×**) | 10.62 → 18.83 (+26.8%) | 0/32 → 0/32 |
+| W1 `K4_L1024_P256` | 27.09 → 19.94 s (**1.36×**) | 9.74 → 3.30 s (**2.95×**) | 8.88 → 11.96 (+16.3%) | 0/32 → 0/32 |
+| W2 `K3_top1` | 9.73 → 6.32 s (**1.54×**) | 5.93 → 2.55 s (**2.33×**) | 15.06 → 22.26 (+10.6%) | 8/32 → 9/32 |
+| W2 `K3_top3` | 16.54 → 12.44 s (**1.33×**) | 6.93 → 2.81 s (**2.47×**) | 5.73 → 7.24 (+25.3%) | 0/32 → 0/32 |
+| W3 `K2_top3` (MuSiQue) | 5.34 → 4.29 s (**1.25×**) | 2.62 → 1.60 s (**1.63×**) | 5.57 → 8.15 (+8.4%) | 4/32 → 5/32 |
+
+**Measurement method:** 1 run per arm (`seed 0`), measuring 10 steps after 2 warmup steps (`W1 K8`, `W1 K4_L1024`, `W2 K3_top3`) or 13 steps after 3 warmup steps (`W1 K4`, `W2 K3_top1`, `W3 K2_top3`). Step and rollout times are medians over measured steps with CUDA synchronization at step boundaries. Held-out evaluation (`n=32`), warmup, setup, and PyTorch Profiler traces (`P01–P09`) are outside the benchmark timing window. Stages B and C use revision `65b3cc33`; Stage A uses the pre-Tech-1 revision `abcdd497`. Note: Stage A for `W1 K4_L1024` and `W2 K3_top3` ran on a separate L4 instance (device UUID hashes recorded in [`tech2-phases.csv`](HPML_WORK/profiling/docs/tech2-phases.csv)).
+
+**Headline result:** Combining rollout-level sleep (Tech 1) and vLLM automatic prefix caching (Tech 2) cut `W1 K8` median GRPO training step time by **1.76×** (22.74 → 12.89 s) and rollout time by **3.13×** (14.52 → 4.63 s), raising throughput by **+77.3%** (10.62 → 18.83 chains/min) with unchanged peak GPU memory (~14.4 GiB) and no loss in held-out accuracy across all six workloads.
+
+---
+
+## 5. Repository Structure
+
+The repository keeps TRL's own root layout. The course's required folders map as follows:
+
+| Required | Location in this repository |
+| --- | --- |
+| `src/` | `trl/` (our library changes, listed in Section 2), [`HPML_WORK/profiling/`](HPML_WORK/profiling/) (harness), [`HPML_WORK/data_prepare/`](HPML_WORK/data_prepare/) (workloads) |
+| `configs/` | [`HPML_WORK/profiling/configs/`](HPML_WORK/profiling/configs/) |
+| `scripts/` | [`HPML_WORK/profiling/*.sh`](HPML_WORK/profiling/), [`HPML_WORK/data_prepare/generate_all.sh`](HPML_WORK/data_prepare/) |
+| `results/` | [`HPML_WORK/profiling/docs/`](HPML_WORK/profiling/docs/) (`tech2-*.csv`, `tech2-weight-freshness.json`, `tech2.md`, and `assets/` figures) |
+
+```
+.
+├── README.md                     # this file
+├── README_TRL.md                 # original TRL README
+├── HPML_CONTRIBUTION.md          # file-by-file diff summary vs upstream TRL
+├── LICENSE                       # Apache-2.0 (inherited from TRL)
+├── requirements.txt              # pinned versions used for the reported L4 results
+├── deliverables/                 # final report PDF and presentation
+├── trl/                          # TRL library with our Tech 1 / Tech 2 / micro-batching changes
+├── tests/                        # includes test_vllm_sleep.py and test_vllm_prefix_caching.py
+└── HPML_WORK/
+    ├── data_prepare/             # W1 / W2 / W3 generators, environments, rewards, checks
+    ├── profiling/
+    │   ├── run.py, workloads.py, instrumentation.py, capture.py, ...   # harness
+    │   ├── configs/              # l4_w1_k8_1.7b.json (headline), smoke.json, w2.json, w3.json
+    │   ├── run_colab_4b_w1_w3.sh # A/B/C suite (Qwen3-1.7B on 24 GB, Qwen3-4B on >= 36 GB)
+    │   ├── run_colab_planb_kv_microbatch.sh, run_colab_adaptive_kv.sh   # micro-batching suites
+    │   └── docs/                 # published CSVs, weight-freshness audit, notes, and figures
+    ├── linux/, windows/          # platform setup and Tech 1 benchmark scripts
+    └── shared/                   # model download and plotting helpers
+```
+
+---
+
+## 6. How to Reproduce
+
+### 6.1 Environment
 
 ```bash
-pip install trl
+git clone https://github.com/bob-021206/trl.git
+cd trl
+python -m venv .venv && source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
-### From source
+**Requirements:** Linux x86_64, Python 3.11+ (3.12 used on L4), CUDA 12.9 or 13.0, one BF16-capable NVIDIA GPU with at least 24 GB memory, and Python development headers (`python3.12-dev`) for Triton. For CUDA 12.9 drivers, follow the two-line wheel instruction in the header of [`requirements.txt`](requirements.txt).
 
-If you want to use the latest features before an official release, you can install TRL from source:
+On a fresh Linux machine, `bash HPML_WORK/profiling/prep.sh` is recommended because it automatically creates both the GPU training venv (`.venv-issue7429`, `transformers==5.19.0`) and the separate CPU data-generation venv (`.venv-hpml`, `transformers==5.22.2`), and generates the datasets.
+
+### 6.2 Data
+
+Dataset generation uses a separate CPU-only environment pinned in [`HPML_WORK/data_prepare/requirements.txt`](HPML_WORK/data_prepare/requirements.txt) (`transformers==5.22.2`) so padded token counts match exactly:
 
 ```bash
-pip install git+https://github.com/huggingface/trl.git
+bash HPML_WORK/data_prepare/generate_all.sh --install
 ```
 
-### Repository
+The data is not committed (~264 MB). W1 and W2 are generated locally; W3 is downloaded from [`dgslibisey/MuSiQue`](https://huggingface.co/datasets/dgslibisey/MuSiQue). Output goes to `HPML_WORK/data_prepare/out/`. To generate only the single headline `W1 K8` cell, see Section 6.6.
 
-If you want to use the examples you can clone the repository with the following command:
+### 6.3 Baseline and Optimized Runs
+
+The A/B/C suite runs the baseline (A) from a worktree at `abcdd497`, and B and C from this repository:
 
 ```bash
-git clone https://github.com/huggingface/trl.git
+BRANCH=main WORKDIR=$HOME/hpml RUN_LONG_CONTEXT=1 bash HPML_WORK/profiling/run_colab_4b_w1_w3.sh
 ```
 
-## Quick Start
-
-For more flexibility and control over training, TRL provides dedicated trainer classes to post-train language models or PEFT adapters on a custom dataset. Each trainer in TRL is a light wrapper around the 🤗 Transformers trainer and natively supports distributed training methods like DDP, DeepSpeed ZeRO, and FSDP.
-
-### `SFTTrainer`
-
-Here is a basic example of how to use the [`SFTTrainer`](https://huggingface.co/docs/trl/sft_trainer):
-
-```python
-from trl import SFTTrainer
-from datasets import load_dataset
-
-dataset = load_dataset("trl-lib/Capybara", split="train")
-
-trainer = SFTTrainer(
-    model="Qwen/Qwen2.5-0.5B",
-    train_dataset=dataset,
-)
-trainer.train()
-```
-
-### `GRPOTrainer`
-
-[`GRPOTrainer`](https://huggingface.co/docs/trl/grpo_trainer) implements the [Group Relative Policy Optimization (GRPO) algorithm](https://huggingface.co/papers/2402.03300) that is more memory-efficient than PPO and was used to train [Deepseek AI's R1](https://huggingface.co/deepseek-ai/DeepSeek-R1). `accuracy_reward` needs math-verify, which you can install with `pip install trl[math_verify]`.
-
-```python
-from datasets import load_dataset
-from trl import GRPOTrainer
-from trl.rewards import accuracy_reward
-
-dataset = load_dataset("trl-lib/DeepMath-103K", split="train")
-
-trainer = GRPOTrainer(
-    model="Qwen/Qwen2.5-0.5B-Instruct",
-    reward_funcs=accuracy_reward,
-    train_dataset=dataset,
-)
-trainer.train()
-```
-
-> [!NOTE]
-> For reasoning models, use the `reasoning_accuracy_reward()` function for better results.
-
-### `DPOTrainer`
-
-[`DPOTrainer`](https://huggingface.co/docs/trl/dpo_trainer) implements the popular [Direct Preference Optimization (DPO) algorithm](https://huggingface.co/papers/2305.18290) that was used to post-train [Llama 3](https://huggingface.co/papers/2407.21783) and many other models. Here is a basic example of how to use the `DPOTrainer`:
-
-```python
-from datasets import load_dataset
-from trl import DPOTrainer
-
-dataset = load_dataset("trl-lib/ultrafeedback_binarized", split="train")
-
-trainer = DPOTrainer(
-    model="Qwen/Qwen3-0.6B",
-    train_dataset=dataset,
-)
-trainer.train()
-```
-
-### `KTOTrainer`
-
-[`KTOTrainer`](https://huggingface.co/docs/trl/kto_trainer) implements the [Kahneman-Tversky Optimization (KTO) algorithm](https://huggingface.co/papers/2402.01306), which aligns models from simple binary (desirable / undesirable) feedback rather than paired preferences. Here is a basic example of how to use the `KTOTrainer`:
-
-```python
-from datasets import load_dataset
-from trl import KTOTrainer
-
-dataset = load_dataset("trl-lib/kto-mix-14k", split="train")
-
-trainer = KTOTrainer(
-    model="Qwen/Qwen3-0.6B",
-    train_dataset=dataset,
-)
-trainer.train()
-```
-
-### `RewardTrainer`
-
-Here is a basic example of how to use the [`RewardTrainer`](https://huggingface.co/docs/trl/reward_trainer):
-
-```python
-from trl import RewardTrainer
-from datasets import load_dataset
-
-dataset = load_dataset("trl-lib/ultrafeedback_binarized", split="train")
-
-trainer = RewardTrainer(
-    model="Qwen/Qwen2.5-0.5B-Instruct",
-    train_dataset=dataset,
-)
-trainer.train()
-```
-
-## Command Line Interface (CLI)
-
-You can use the TRL Command Line Interface (CLI) to quickly get started with post-training methods like Supervised Fine-Tuning (SFT) or Direct Preference Optimization (DPO):
-
-**SFT:**
+Micro-batching suites (16 trajectories/step under a tight KV budget):
 
 ```bash
-trl sft --model_name_or_path Qwen/Qwen2.5-0.5B \
-    --dataset_name trl-lib/Capybara \
-    --output_dir Qwen2.5-0.5B-SFT
+BRANCH=main WORKDIR=$HOME/hpml bash HPML_WORK/profiling/run_colab_planb_kv_microbatch.sh   # static
+BRANCH=main WORKDIR=$HOME/hpml bash HPML_WORK/profiling/run_colab_adaptive_kv.sh           # adaptive
 ```
 
-**DPO:**
+A single arm can be run directly with the harness (see the [profiling README](HPML_WORK/profiling/README.md#2-run-the-harness)):
 
 ```bash
-trl dpo --model_name_or_path Qwen/Qwen2.5-0.5B-Instruct \
-    --dataset_name argilla/Capybara-Preferences \
-    --output_dir Qwen2.5-0.5B-DPO
+python -m HPML_WORK.profiling.run --config HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json \
+  --variant awake_cache --output HPML_WORK/profiling/runs/w1-k8-C
+# --variant baseline (Stage A, run from the abcdd497 worktree) | awake (Stage B) | awake_cache (Stage C)
+# Use HPML_WORK/profiling/configs/smoke.json for a quick Qwen3-0.6B smoke check.
 ```
 
-**KTO:**
+### 6.4 Evaluation, Unit Tests, and Figures
+
+- **Held-out evaluation:** runs automatically at the end of each training run (`--eval-samples 32`). Accuracy, tool-call counts and chain completion are written to `quality.csv` and `summary.json` in the run directory.
+- **Unit tests & config dry-run (CPU-only):**
 
 ```bash
-trl kto --model_name_or_path Qwen/Qwen2.5-0.5B-Instruct \
-    --dataset_name trl-lib/kto-mix-14k \
-    --output_dir Qwen2.5-0.5B-KTO
+pip install pytest  # if not already installed
+pytest tests/test_vllm_sleep.py tests/test_vllm_prefix_caching.py HPML_WORK/profiling/tests
+python -m HPML_WORK.profiling.run --config HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json --dry-run
 ```
 
-Read more about CLI in the [relevant documentation section](https://huggingface.co/docs/trl/clis) or use `--help` for more details.
-
-## Development
-
-If you want to contribute to `trl` or customize it to your needs make sure to read the [contribution guide](https://github.com/huggingface/trl/blob/main/CONTRIBUTING.md) and make sure you make a dev install:
+- **Rebuild the L4 summary figure from published CSVs:**
 
 ```bash
-git clone https://github.com/huggingface/trl.git
-cd trl/
-pip install -e .[dev]
+python HPML_WORK/profiling/plot_tech2_l4.py
 ```
 
-## Experimental
+### 6.5 Profiling
 
-A minimal incubation area is available under `trl.experimental` for unstable / fast-evolving features. Anything there may change or be removed in any release without notice.
-
-Example:
-
-```python
-from trl.experimental.new_trainer import NewTrainer
+```bash
+python -m HPML_WORK.profiling.run --config HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json \
+  --variant awake_cache --mode profile --output HPML_WORK/profiling/runs/w1-k8-C-prof   # PyTorch Profiler trace for Perfetto
+nsys profile --trace=cuda,nvtx,osrt --sample=none --output=HPML_WORK/profiling/runs/w1-k8-C-nsys \
+  python -m HPML_WORK.profiling.run --config HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json \
+  --variant awake_cache --mode nsight --output HPML_WORK/profiling/runs/w1-k8-C-nsys-run
+# open runs/<run>/traces/*.json in https://ui.perfetto.dev, and the .nsys-rep in Nsight Systems
 ```
 
-Read more in the [Experimental docs](https://huggingface.co/docs/trl/experimental_overview).
+### 6.6 Quickstart: Headline Result
 
-## Citation
+These commands reproduce the `W1 K8_L256_P256` Stage A / B / C headline result in Section 4 (about **12 minutes** of GPU execution on 1× NVIDIA L4 24 GB after environment setup and model download):
+
+```bash
+# 1. Clone, install the pinned GPU environment, and generate only the W1 K8 cell
+git clone https://github.com/bob-021206/trl.git && cd trl
+python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+python3 -m venv .venv-data && .venv-data/bin/pip install -r HPML_WORK/data_prepare/requirements.txt
+.venv-data/bin/python HPML_WORK/data_prepare/w1_generate.py --K 8 --L-obs 256 --P 256 --num-samples 512 --seed 0
+.venv-data/bin/python HPML_WORK/data_prepare/w1_check.py HPML_WORK/data_prepare/out/w1/K8_L256_P256
+
+# 2. Prepare a detached worktree at the pre-Tech-1 baseline commit (keeping the current harness)
+REPO="$(pwd)"
+git worktree add --detach ../trl-stageA abcdd49786d8409235151f5b391b15a05e14f122
+rm -rf ../trl-stageA/HPML_WORK/profiling && cp -a HPML_WORK/profiling ../trl-stageA/HPML_WORK/profiling
+
+# 3. Run Stage A, Stage B, and Stage C (Qwen3-1.7B, 12 steps, 2 warmup, 32 held-out prompts)
+(cd ../trl-stageA && PYTHONPATH="$(pwd)" "$REPO/.venv/bin/python" -m HPML_WORK.profiling.run \
+  --config "$REPO/HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json" \
+  --cell "$REPO/HPML_WORK/data_prepare/out/w1/K8_L256_P256" \
+  --variant baseline --output "$REPO/HPML_WORK/profiling/runs/w1-k8-A")
+python -m HPML_WORK.profiling.run --config HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json \
+  --variant awake --output HPML_WORK/profiling/runs/w1-k8-B
+python -m HPML_WORK.profiling.run --config HPML_WORK/profiling/configs/l4_w1_k8_1.7b.json \
+  --variant awake_cache --output HPML_WORK/profiling/runs/w1-k8-C
+
+# 4. Plot side-by-side comparison
+python -m HPML_WORK.profiling.plot HPML_WORK/profiling/runs/w1-k8-{A,B,C} \
+  --output-dir HPML_WORK/profiling/runs/compare-w1-k8
+```
+
+**Checkpoints:** not needed. Every run starts from the public `Qwen/Qwen3-1.7B` weights at pinned revision `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e`.
+
+---
+
+## 7. Experiment Tracking
+
+- **Dashboard:** https://forge.coreweave.com/wandb/1mageyi/hpml-grpo-l4
+- **Platform:** Weights & Biases (hosted on CoreWeave), project `hpml-grpo-l4`
+- **Run tags:** baseline runs are tagged `Baseline` + `Stage A`; optimized runs are tagged `Rollout sync` + `Stage B` (Tech 1) or `Prefix cache` + `Stage C` (Tech 1 + Tech 2). Each run also carries a workload tag (e.g. `w1-k8`, `w3-k2-top3`).
+- **Run groups:** `Benchmarks` (Stage A/B/C on all six workloads), `Long runs`, `Telemetry`, `Profiles`, `Batching` (KV-aware micro-batching) and `Local trials` (pilots).
+- **Logged:** run configuration (model, revision, stage, workload, seed, LoRA rank, learning rate, vLLM memory fraction); per-step step and rollout time (p50/p95), completed chains/min, tokens/s, phase breakdown (`phase_s/sync_weights`, `engine_wake`, `engine_sleep`, `engine_generate`, ...), syncs per rollout, prefix-cache follow-up hit rate, peak GPU memory, reward, and training and validation accuracy.
+- **Saved view:** workspace view "GRPO on L4": https://forge.coreweave.com/wandb/1mageyi/hpml-grpo-l4?nw=104d3wpa0h2
+
+---
+
+## 8. Correctness, Trade-offs and Observations
+
+**Correctness or quality check:**
+
+- *Weight freshness with prefix caching.* After a real LoRA weight sync, a warm prompt must lose its cached tokens, and its new token IDs and logprobs must match a cold-cache reference, so the cache never serves KV computed with stale weights. **Passed** on `Qwen3-0.6B` ([`tech2-weight-freshness.json`](HPML_WORK/profiling/docs/tech2-weight-freshness.json)): cached tokens dropped **960 → 0** after sync, and post-sync greedy token IDs and logprobs matched the explicit cold-cache reference identically.
+- *Lifecycle checks.* Every measured rollout is checked against the expected sync/wake/sleep sequence. **0 lifecycle mismatches** across all recorded runs in [`tech2-results.csv`](HPML_WORK/profiling/docs/tech2-results.csv) (including all 18 L4 Stage A/B/C runs and all 17 batching runs).
+- *Task quality.* Held-out accuracy on 32 prompts is compared across Stages A, B and C. Stage C matched Stage B on 5/6 settings and answered one additional question correctly on `W2 K3_top1` (8/32 → 9/32); on `W3 MuSiQue`, Stage A was 4/32 and Stages B/C were 5/32.
+- *Unit tests.* [`tests/test_vllm_sleep.py`](tests/test_vllm_sleep.py) and [`tests/test_vllm_prefix_caching.py`](tests/test_vllm_prefix_caching.py).
+
+**Observations** (detailed in [`HPML_WORK/profiling/docs/tech2.md`](HPML_WORK/profiling/docs/tech2.md)):
+
+- **Tech 1 (keep awake):** Cut `W1 K8` weight syncs from **9 → 1** and median step time **22.74 → 16.33 s** because vLLM stays resident across CPU tool turns instead of discarding and reloading weights every turn (`sync+wake+sleep` fell **7.36 → 0.70 s** mean).
+- **Tech 2 (prefix caching):** Cut `W1 K8` median step time **16.33 → 12.89 s** (−21.1%) and increased B→C throughput by **+8.4% to +26.8%** across all six workloads because follow-up turns reuse cached prefixes (**91.7%** mean follow-up hit rate on `W1 K8`). Profiler traces confirm generation kernel savings (**−41.2%** on `W1 K8`, **−37.8%** on `W2 K3_top3`, **−15.3%** on `W3 K2_top3`), while full-step gains are smaller per Amdahl's law because backward passes, optimizer updates, and tool/CPU overhead remain.
+- **Trade-offs:** Peak GPU memory stays flat (~13.94–14.36 GiB) because vLLM pre-allocates the KV pool (`0.45` memory fraction). Tech 2 depends on Tech 1 (per-turn level-2 sleep would discard cached KV) and yields smaller gains on short-turn tasks like `W3 MuSiQue` (+8.4%) than on 8-turn `W1 K8` (+26.8%) or long-retrieval `W2 K3_top3` (+25.3%).
+- **What did not work:** Under a tight 16,384-slot KV cap (`W1 K4_L1024`, `B=16, G=2`), the eviction-triggered adaptive controller eliminated all 5 preemptions but shrank the micro-batch from `16→8→4→2→1`, issuing **360** generation calls instead of **26** and lowering throughput by **−16.0%** (11.57 → 9.72 chains/min). Fixed micro-batches of 4 also achieved 0 preemptions while keeping step time near full batch (**82.56 s** vs **82.17 s**). The controller over-reacted because it watched total evictions (including 6,130 benign cross-micro-batch evictions) without a minimum batch floor or upward probing.
+- **Limitations:** Each L4 main cell uses a single seed (`seed 0`) and short training horizons (10–13 measured steps after warmup); Stage A for `W1 K4_L1024` and `W2 K3_top3` ran on a different L4 instance; `n=32` held-out prompts with zero exact-match scores on W1 and `W2 K3_top3` cannot establish long-horizon reward equivalence.
+
+![Qwen3-1.7B L4 W1–W3 breakdown](HPML_WORK/profiling/docs/assets/tech2-1.7b-l4-breakdown.png)
+
+---
+
+## 9. AI Use Disclosure
+
+**Did your team use any AI tool in this project?**
+
+- [ ] No, we did not use any AI tool.
+- [x] Yes, as described below.
+
+| Tool | What we used it for | Files or sections affected | How we checked the result |
+| --- | --- | --- | --- |
+| ChatGPT, Claude | Explaining how TRL's existing colocated vLLM sleep/wake and weight-sync logic works before designing Tech 1 | None directly; informed changes to `trl/generation/vllm_generation.py` | Read the source to confirm the explanations; verified our changes with `tests/test_vllm_sleep.py` and benchmark runs |
+| ChatGPT, Claude | Reviewing our code and reported results for gaps and inconsistencies (e.g., numbers in the docs that did not match the result CSVs) | `HPML_WORK/profiling/docs/tech2.md`, result CSVs, `trl/` changes | Each issue was checked by a team member against the source data; all fixes and conclusions were made by the team |
+
+By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
+
+---
+
+## 10. License and Citation
+
+Released under the Apache-2.0 License, inherited from TRL. See [`LICENSE`](LICENSE).
 
 ```bibtex
-@software{vonwerra2020trl,
-  title   = {{TRL: Transformers Reinforcement Learning}},
-  author  = {von Werra, Leandro and Belkada, Younes and Tunstall, Lewis and Beeching, Edward and Thrush, Tristan and Lambert, Nathan and Huang, Shengyi and Rasul, Kashif and Gallouédec, Quentin},
-  license = {Apache-2.0},
-  url     = {https://github.com/huggingface/trl},
-  year    = {2020}
+@misc{team13_2026hpml,
+  title  = {Faster Multi-Turn Tool-Calling GRPO with Colocated vLLM},
+  author = {Yi, Mingjing and Zhang, Ann and Wang, Yidan and Sun, Binyan and Zhou, Yuyun},
+  year   = {2026},
+  note   = {HPML Fall 2026 Final Project, Columbia University},
+  url    = {https://github.com/bob-021206/trl}
 }
 ```
 
-## License
-
-This repository's source code is available under the [Apache-2.0 License](LICENSE).
+**Contact:** open a GitHub Issue.

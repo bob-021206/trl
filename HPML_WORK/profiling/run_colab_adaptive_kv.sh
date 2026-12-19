@@ -12,7 +12,7 @@ set -euo pipefail
 #   full (m=16) vs static auto (over-splits!) vs adaptive (stays at m=16, zero overhead!)
 
 REPO_URL="${REPO_URL:-https://github.com/bob-021206/trl.git}"
-BRANCH="${BRANCH:-feat/mingjng}"
+BRANCH="${BRANCH:-main}"
 WORKDIR="${WORKDIR:-/content}"
 REPO="$WORKDIR/trl"
 RUNS_DIR="${RUNS_DIR:-$WORKDIR/hpml_1.7b_adaptive_runs}"
